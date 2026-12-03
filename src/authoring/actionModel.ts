@@ -1,4 +1,4 @@
-import { COMMANDS, KEYCODES } from "./catalogs";
+import { COMMANDS, KEYCODES, TOGGLES } from "./catalogs";
 import type { ActionRef, PresetLibraries, ProjectBundle, TokenSource } from "./types";
 
 /**
@@ -135,6 +135,46 @@ export function actionLabel(action: ActionRef | undefined, libs?: PresetLibrarie
       ? "默认布局（按设备解析）"
       : libs?.layouts.find((item) => item.id === action.id)?.name ?? `Page ${action.id}`;
   }
+}
+
+/**
+ * Compact, human-readable text for a key's `label_symbol`.
+ *
+ * `label_symbol` is a small badge in the corner of the key, so commands and
+ * toggles use their catalog names instead of their internal tokens. The value
+ * still reflects the chosen action, which lets a swipe gesture be recognisable
+ * without opening the key editor.
+ */
+export function actionSymbolLabel(action: ActionRef | undefined, libs?: PresetLibraries): string {
+  if (!action) return "";
+  switch (action.kind) {
+    case "text": return action.value;
+    case "token": {
+      const value = action.value;
+      if (value.startsWith("toggle_")) {
+        const toggle = value.slice("toggle_".length);
+        return TOGGLES.find((item) => item.value === toggle)?.label ?? toggle;
+      }
+      if (value.startsWith("command_")) {
+        return COMMANDS.find((item) => item.token === value)?.label
+          ?? value.slice("command_".length);
+      }
+      return value;
+    }
+    case "macro": return libs?.macros.find((item) => item.id === action.id)?.name ?? action.id;
+    case "page": return action.id === "main"
+      ? "默认"
+      : libs?.layouts.find((item) => item.id === action.id)?.name ?? action.id;
+  }
+}
+
+/**
+ * Main key label for a click action. Keyboard labels are uppercase so a
+ * selected `a` is drawn as `A`; symbols and non-Latin text are unchanged by
+ * `toUpperCase`.
+ */
+export function actionKeyLabel(action: ActionRef | undefined, libs?: PresetLibraries): string {
+  return actionSymbolLabel(action, libs).toUpperCase();
 }
 
 export function defaultAction(kind: ActionKind, libs: PresetLibraries): ActionRef | undefined {

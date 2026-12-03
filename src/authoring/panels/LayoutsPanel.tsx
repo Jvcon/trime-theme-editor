@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ACTION_KIND_ORDER, literalAction, tabsForKinds, type ActionKind } from "../actionModel";
+import { ACTION_KIND_ORDER, actionKeyLabel, actionSymbolLabel, literalAction, tabsForKinds, type ActionKind } from "../actionModel";
 import { ActionField } from "../components/ActionField";
 import { KeyboardPreview, type DropPosition, type KeyPosition } from "../components/KeyboardPreview";
 import { BEHAVIORS, Selector } from "../components/Selector";
@@ -212,9 +212,55 @@ export function LayoutsPanel({
         else delete key.long_press;
         return;
       }
+      if (behavior === "click") {
+        const previousLabel = key.click ? actionKeyLabel(key.click, libs) : "";
+        if (!action) {
+          delete key.click;
+          // Only remove the automatic label; a user-edited label stays.
+          if (previousLabel && key.label === previousLabel) delete key.label;
+          return;
+        }
+        key.click = action;
+        const label = actionKeyLabel(action, libs);
+        if (label) key.label = label;
+        else if (previousLabel && key.label === previousLabel) delete key.label;
+        return;
+      }
+      if (behavior === "swipe_down") {
+        const previousSymbol = key.swipe_down ? actionSymbolLabel(key.swipe_down, libs) : "";
+        if (!action) {
+          delete key.swipe_down;
+          // Only remove the automatic badge; a user-edited symbol label stays.
+          if (previousSymbol && key.label_symbol === previousSymbol) delete key.label_symbol;
+          return;
+        }
+        key.swipe_down = action;
+        const symbol = actionSymbolLabel(action, libs);
+        if (symbol) key.label_symbol = symbol;
+        else if (previousSymbol && key.label_symbol === previousSymbol) delete key.label_symbol;
+        return;
+      }
       if (action) key[behavior] = action;
       else delete key[behavior];
     });
+  };
+
+  /** Re-apply the click label after a manual `label` edit. */
+  const syncClickLabel = () => {
+    if (!selectedKey?.click) return;
+    const label = actionKeyLabel(selectedKey.click, libs);
+    if (!label) return setMessage("当前 Click 动作没有可填入 Label 的文本");
+    updateKey((key) => { key.label = label; });
+    setMessage(`已把 Click 动作「${label}」填入 Label`);
+  };
+
+  /** Re-apply the swipe-down badge after a manual `label_symbol` edit. */
+  const syncSwipeDownSymbol = () => {
+    if (!selectedKey?.swipe_down) return;
+    const symbol = actionSymbolLabel(selectedKey.swipe_down, libs);
+    if (!symbol) return setMessage("当前 Swipe ↓ 动作没有可填入 Label symbol 的文本");
+    updateKey((key) => { key.label_symbol = symbol; });
+    setMessage(`已把 Swipe ↓ 动作「${symbol}」填入 Label symbol`);
   };
 
   const selectedPopupItems: ActionRef[] = selectedKey?.long_press?.mode === "popup" ? selectedKey.long_press.items : [];
@@ -850,6 +896,38 @@ export function LayoutsPanel({
                           );
                         })}
                       </div>
+
+                      {targetBehavior === "click" ? (
+                        <div className="flex flex-wrap items-center gap-1 rounded border border-border bg-muted/20 px-2 py-1 text-3xs text-muted-foreground">
+                          <span>配置 Click 动作时，会自动把动作（UPCASE）写入 Label；手动改过可重新填入。</span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="ml-auto h-control-xs px-1 text-3xs"
+                            disabled={!selectedKey?.click}
+                            onClick={syncClickLabel}
+                          >
+                            重新填入
+                          </Button>
+                        </div>
+                      ) : null}
+
+                      {targetBehavior === "swipe_down" ? (
+                        <div className="flex flex-wrap items-center gap-1 rounded border border-border bg-muted/20 px-2 py-1 text-3xs text-muted-foreground">
+                          <span>配置 Swipe ↓ 动作时，会自动把动作写入 Label symbol，作为键上的符号提示；手动改过可重新填入。</span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="ml-auto h-control-xs px-1 text-3xs"
+                            disabled={!selectedKey?.swipe_down}
+                            onClick={syncSwipeDownSymbol}
+                          >
+                            重新填入
+                          </Button>
+                        </div>
+                      ) : null}
 
                       {targetBehavior === "long_click" ? (
                         <div className="space-y-1">

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import YAML from "yaml";
-import { ACTION_KIND_ORDER, buildTokenRegistry, inferTokenSource, macroId, tabsForKinds } from "../src/authoring/actionModel";
+import { ACTION_KIND_ORDER, actionKeyLabel, actionSymbolLabel, buildTokenRegistry, inferTokenSource, macroId, tabsForKinds } from "../src/authoring/actionModel";
 import { compileBundle, templateBundle } from "../src/authoring/compiler";
-import { migrateAction, normalizeBundle } from "../src/authoring/utils";
+import { migrateAction, normalizeBundle, libraries } from "../src/authoring/utils";
 import type { ActionRef } from "../src/authoring/types";
 
 describe("action model migration", () => {
@@ -84,6 +84,33 @@ describe("action model migration", () => {
     expect(ACTION_KIND_ORDER).toEqual(["text", "token", "macro", "page"]);
     expect(tabsForKinds(["text", "macro"])).toEqual(["characters", "macros"]);
     expect(tabsForKinds(["token"])).toEqual(["keycodes", "presets", "options"]);
+  });
+});
+
+describe("swipe-down symbol label", () => {
+  it("derives a compact badge from each action kind", () => {
+    const bundle = templateBundle();
+    const libs = libraries(bundle);
+
+    expect(actionSymbolLabel({ kind: "text", value: "，" }, libs)).toBe("，");
+    expect(actionSymbolLabel({ kind: "token", value: "Down", source: "keycode" }, libs)).toBe("Down");
+    expect(actionSymbolLabel({ kind: "token", value: "toggle_ascii_mode", source: "toggle" }, libs)).toBe("ASCII mode");
+    expect(actionSymbolLabel({ kind: "token", value: "command_theme", source: "command" }, libs)).toBe("Theme switcher");
+    expect(actionSymbolLabel({ kind: "macro", id: libs.macros[0].id }, libs)).toBe(libs.macros[0].name);
+    expect(actionSymbolLabel({ kind: "page", id: libs.layouts[0].id }, libs)).toBe(libs.layouts[0].name);
+    expect(actionSymbolLabel({ kind: "page", id: "main" }, libs)).toBe("默认");
+    expect(actionSymbolLabel(undefined, libs)).toBe("");
+  });
+
+  it("uppercases click labels while leaving symbols and non-Latin text alone", () => {
+    const libs = libraries(templateBundle());
+
+    expect(actionKeyLabel({ kind: "text", value: "a" }, libs)).toBe("A");
+    expect(actionKeyLabel({ kind: "text", value: "abc" }, libs)).toBe("ABC");
+    expect(actionKeyLabel({ kind: "text", value: "，" }, libs)).toBe("，");
+    expect(actionKeyLabel({ kind: "text", value: "你" }, libs)).toBe("你");
+    expect(actionKeyLabel({ kind: "token", value: "BackSpace", source: "keycode" }, libs)).toBe("BACKSPACE");
+    expect(actionKeyLabel(undefined, libs)).toBe("");
   });
 });
 
