@@ -3,7 +3,7 @@ import { blankBundle } from "./compiler";
 import { KEYCODES } from "./catalogs";
 import { expandThemeDsl, ThemeDslError } from "./dsl";
 import { BUILTIN_PRESETS } from "./presets";
-import type { ActionRef, ChromePatch, KeySlot, LayoutPreset, LayoutRow, LiquidConfig, LiquidTab, MacroPreset, MacroStep, PreeditConfig, ProjectBundle, ThemeCardPreset, ToolbarButton, ToolbarConfig, WindowConfig } from "./types";
+import type { ActionRef, ChromePatch, KeySlot, LayoutPreset, LayoutRow, LiquidConfig, LiquidTab, LongPress, MacroPreset, MacroStep, PreeditConfig, ProjectBundle, ThemeCardPreset, ToolbarButton, ToolbarConfig, WindowConfig } from "./types";
 import { defaultKeyStyles, fitLayoutRows, normalizeChrome, slug } from "./utils";
 
 type Dict = Record<string, unknown>;
@@ -224,7 +224,15 @@ function importMacros(doc: Dict, report: ImportReport): {
   return { macros, byToken, rawPresetKeys, macroPassthrough, rawTokens };
 }
 
-function importAction(raw: unknown, ctx: { byToken: Map<string, string>; rawTokens: Set<string>; layoutIds: Map<string, string>; warnings: string[] }): ActionRef | undefined {
+type ImportContext = {
+  byToken: Map<string, string>;
+  rawTokens: Set<string>;
+  layoutIds: Map<string, string>;
+  warnings: string[];
+  needsReview: string[];
+};
+
+function importAction(raw: unknown, ctx: ImportContext): ActionRef | undefined {
   const token = text(raw);
   if (!token) return undefined;
   if (ctx.byToken.has(token)) return { kind: "macro", id: ctx.byToken.get(token)! };
@@ -244,7 +252,7 @@ function importAction(raw: unknown, ctx: { byToken: Map<string, string>; rawToke
 function convertKeyboard(
   id: string,
   entry: Dict,
-  ctx: { byToken: Map<string, string>; rawTokens: Set<string>; layoutIds: Map<string, string>; warnings: string[] },
+  ctx: ImportContext,
 ): LayoutPreset {
   const rawKeys = Array.isArray(entry.keys) ? entry.keys : [];
   const rows: LayoutRow[] = [];
@@ -263,19 +271,34 @@ function convertKeyboard(
     if (keyHeight && row.keys.length === 0) row.height = keyHeight;
     const click = importAction(source.click, ctx);
     const passthrough = pickUnknown(source, KEY_KNOWN_FIELDS);
+    // Popup wins over long_click, matching Trime. Warn instead of silently
+    // keeping a long_click that will never fire.
+    // Popup strings resolve exactly like click tokens in Trime, so reuse the
+    // same importer instead of maintaining a popup-specific mapping.
+    const popup = Array.isArray(source.popup)
+      ? source.popup.map((item) => importAction(item, ctx)).filter((item): item is ActionRef => Boolean(item))
+      : [];
+    const longAction = importAction(source.long_click, ctx);
+    const longPress: LongPress | undefined = popup.length > 0
+      ? { mode: "popup", items: popup }
+      : longAction ? { mode: "action", action: longAction } : undefined;
+    if (click && popup.length > 0 && longAction) {
+      const message = `键「${text(source.label) || text(source.click)}」同时有 popup 与 long_click；按 Trime 行为以 popup 为准，long_click 已丢弃。`;
+      ctx.warnings.push(message);
+      ctx.needsReview.push(message);
+    }
     const slot: KeySlot = {
       width,
       ...(click ? { style: "default", click } : { kind: "placeholder" as const }),
       ...(click && text(source.label) ? { label: text(source.label) } : {}),
       ...(click && text(source.label_symbol) ? { label_symbol: text(source.label_symbol) } : {}),
       ...(click && text(source.hint) ? { hint: text(source.hint) } : {}),
-      ...(click && importAction(source.long_click, ctx) ? { long_click: importAction(source.long_click, ctx) } : {}),
+      ...(click && longPress ? { long_press: longPress } : {}),
       ...(click && importAction(source.double_click, ctx) ? { double_click: importAction(source.double_click, ctx) } : {}),
       ...(click && importAction(source.swipe_up, ctx) ? { swipe_up: importAction(source.swipe_up, ctx) } : {}),
       ...(click && importAction(source.swipe_down, ctx) ? { swipe_down: importAction(source.swipe_down, ctx) } : {}),
       ...(click && importAction(source.swipe_left, ctx) ? { swipe_left: importAction(source.swipe_left, ctx) } : {}),
       ...(click && importAction(source.swipe_right, ctx) ? { swipe_right: importAction(source.swipe_right, ctx) } : {}),
-      ...(click && Array.isArray(source.popup) ? { popup: source.popup.map(text).filter(Boolean) } : {}),
       ...(click && text(source.key_back_color) ? { key_back_color: text(source.key_back_color) } : {}),
       ...(click && text(source.key_text_color) ? { key_text_color: text(source.key_text_color) } : {}),
       ...(click && text(source.key_symbol_color) ? { key_symbol_color: text(source.key_symbol_color) } : {}),
@@ -565,7 +588,7 @@ export function importTrimeYaml(
     layoutIds.set(resolvedId, finalId);
   }
   const mainId = finalByResolved.get(resolvedMainId)!;
-  const ctx = { byToken, rawTokens, layoutIds, warnings };
+  const ctx = { byToken, rawTokens, layoutIds, warnings, needsReview: report.needsReview };
 
   const layouts: LayoutPreset[] = [];
   const seenLayouts = new Set<string>();

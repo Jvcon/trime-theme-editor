@@ -171,9 +171,10 @@ describe("compileBundle", () => {
     key.click = { kind: "page", id: "number" };
 
     const normalized = normalizeBundle(bundle);
-    expect(normalized.layouts.find((layout) => layout.id === clone.id)?.sourcePresetId).toBe("number");
+    const migrated = normalized.layouts.find((layout) => layout.sourcePresetId === "number");
+    expect(migrated?.id).toMatch(/^[a-z][a-z0-9]{7}$/);
     expect(normalized.layouts.find((layout) => layout.id === "qwerty26")?.rows[0].keys[0].click)
-      .toEqual({ kind: "page", id: clone.id });
+      .toEqual({ kind: "page", id: migrated?.id });
   });
 
   it("keeps compiled output stable when migrating a v3 document", () => {
@@ -206,13 +207,92 @@ describe("compileBundle", () => {
     delete legacy.layoutGroupIds;
     delete legacy.defaultLayoutId;
     const migrated = normalizeBundle(legacy as never);
-    expect(migrated.schemaVersion).toBe(4);
+    expect(migrated.schemaVersion).toBe(6);
     expect(migrated.defaultLayoutId).toBe("qwerty26");
     expect(migrated.layoutGroupIds).toEqual(["qwerty26", "number", "symbols"]);
     expect(migrated.devices[0]?.layoutId).toBe("qwerty26");
     expect(migrated.devices[0]).not.toHaveProperty("mainLayoutId");
     expect(migrated).not.toHaveProperty("mainLayoutId");
     expect(migrated).not.toHaveProperty("pageIds");
+  });
+
+  it("migrates v4 long_click + popup to popup and never emits both", () => {
+    const legacy = structuredClone(templateBundle()) as unknown as Record<string, unknown>;
+    legacy.schemaVersion = 4;
+    const layouts = legacy.layouts as Array<{ id: string; rows: Array<{ keys: Array<Record<string, unknown>> }> }>;
+    const layout = layouts[0];
+    const key = layout.rows[0].keys[0];
+    key.long_click = "x";
+    key.popup = ["a", "b"];
+
+    const normalized = normalizeBundle(legacy as never);
+    const migrated = normalized.layouts[0].rows[0].keys[0];
+    expect(migrated.long_press).toEqual({
+      mode: "popup",
+      items: [{ kind: "text", value: "a" }, { kind: "text", value: "b" }],
+    });
+    expect(migrated).not.toHaveProperty("long_click");
+    expect(migrated).not.toHaveProperty("popup");
+
+    const yaml = YAML.parse(compileBundle(legacy as never)) as {
+      preset_keyboards: Record<string, { keys: Array<Record<string, unknown>> }>;
+    };
+    const compiled = yaml.preset_keyboards[layout.id].keys[0];
+    expect(compiled.popup).toEqual(["a", "b"]);
+    expect(compiled).not.toHaveProperty("long_click");
+  });
+
+  it("never emits both long_click and popup, even from passthrough", () => {
+    const bundle = templateBundle();
+    const key = bundle.layouts[0].rows[0].keys[0];
+    key.passthrough = { long_click: "stale", popup: ["stale"] };
+    key.long_press = { mode: "popup", items: [{ kind: "text", value: "z" }] };
+    const yaml = YAML.parse(compileBundle(bundle)) as {
+      preset_keyboards: Record<string, { keys: Array<Record<string, unknown>> }>;
+    };
+    const compiled = yaml.preset_keyboards[bundle.layouts[0].id].keys[0];
+    expect(compiled.popup).toEqual(["z"]);
+    expect(compiled).not.toHaveProperty("long_click");
+  });
+
+  it("compiles an action-only long press without a popup field", () => {
+    const bundle = templateBundle();
+    bundle.layouts[0].rows[0].keys[0].long_press = { mode: "action", action: { kind: "char", value: "x" } };
+    const yaml = YAML.parse(compileBundle(bundle)) as {
+      preset_keyboards: Record<string, { keys: Array<Record<string, unknown>> }>;
+    };
+    const compiled = yaml.preset_keyboards[bundle.layouts[0].id].keys[0];
+    expect(compiled.long_click).toBe("x");
+    expect(compiled).not.toHaveProperty("popup");
+  });
+
+  it("compiles macro popup candidates to preset_keys tokens and embeds the macro", () => {
+    const bundle = templateBundle();
+    // pair-quote is not referenced by any key, so only the popup can pull it in.
+    expect(bundle.macros.some((macro) => macro.id === "pair-quote")).toBe(false);
+    const key = bundle.layouts[0].rows[0].keys[0];
+    key.long_press = {
+      mode: "popup",
+      items: [
+        { kind: "macro", id: "pair-quote" },
+        { kind: "key", value: "BackSpace" },
+        { kind: "text", value: "你好" },
+      ],
+    };
+
+    const normalized = normalizeBundle(bundle);
+    expect(normalized.macros.some((macro) => macro.id === "pair-quote")).toBe(true);
+
+    const yaml = YAML.parse(compileBundle(bundle)) as {
+      preset_keys: Record<string, unknown>;
+      preset_keyboards: Record<string, { keys: Array<Record<string, unknown>> }>;
+    };
+    expect(yaml.preset_keyboards[bundle.layouts[0].id].keys[0].popup).toEqual([
+      "macro_pair_quote",
+      "BackSpace",
+      "你好",
+    ]);
+    expect(yaml.preset_keys.macro_pair_quote).toBeTruthy();
   });
 });
 

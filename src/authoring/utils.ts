@@ -1,6 +1,6 @@
 import { BUILTIN_PRESETS, DEFAULT_LIQUID, DEFAULT_PREEDIT, DEFAULT_TOOLBAR, DEFAULT_WINDOW, KEY_STYLES } from "./presets";
 import { LAYOUT_RULES } from "./devicePresets";
-import type { ActionRef, ChromeConfig, ChromePatch, KeySlot, KeyStyle, LayoutPreset, LayoutRole, LayoutRow, LiquidConfig, MacroPreset, PresetLibraries, ProjectBundle, ThemeCardPreset, ThemeSelection } from "./types";
+import type { ActionRef, ChromeConfig, ChromePatch, KeySlot, KeyStyle, LayoutPreset, LayoutRole, LayoutRow, LiquidConfig, LongPress, MacroPreset, PresetLibraries, ProjectBundle, ThemeCardPreset, ThemeSelection } from "./types";
 
 function mergeById<T extends { id: string }>(...groups: T[][]): T[] {
   const seen = new Set<string>();
@@ -45,14 +45,63 @@ export function isPlaceholder(slot: KeySlot): boolean {
     || (slot.click?.kind === "text" && slot.click.value === "");
 }
 
-/** Collapses legacy spacers and drops key-only fields from placeholders. */
+type LegacyLongPress = {
+  long_click?: ActionRef;
+  popup?: unknown;
+};
+
+const ACTION_KINDS = new Set<ActionRef["kind"]>([
+  "char", "key", "macro", "page", "toggle", "command", "preset", "text",
+]);
+
+function normalizePopupItem(value: unknown): ActionRef | undefined {
+  if (typeof value === "string") return value ? { kind: "text", value } : undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const item = value as { kind?: unknown; action?: unknown };
+  // Compatibility with the short-lived v6 shape that wrapped an action.
+  if (item.kind === "action" && item.action && typeof item.action === "object") {
+    return item.action as ActionRef;
+  }
+  if (typeof item.kind === "string" && ACTION_KINDS.has(item.kind as ActionRef["kind"])) {
+    return value as ActionRef;
+  }
+  return undefined;
+}
+
+function popupItems(value: unknown): ActionRef[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map(normalizePopupItem)
+    .filter((item): item is ActionRef => Boolean(item));
+}
+
+/**
+ * v4 stored `long_click` and `popup` as independent key fields, which allowed
+ * both to be set even though Trime only ever fires popup. v5 stored one
+ * `long_press`; v6 stores popup candidates as plain ActionRefs. Popup always
+ * wins during migration, and plain v4/v5 popup strings become text actions.
+ */
+function normalizeLongPress(slot: KeySlot): LongPress | undefined {
+  const legacy = slot as KeySlot & LegacyLongPress;
+  const items = popupItems(legacy.popup);
+  if (items.length > 0) return { mode: "popup", items };
+  if (slot.long_press?.mode === "popup") {
+    const normalized = popupItems(slot.long_press.items);
+    if (normalized.length > 0) return { mode: "popup", items: normalized };
+  }
+  if (slot.long_press?.mode === "action") return { mode: "action", action: slot.long_press.action };
+  if (legacy.long_click) return { mode: "action", action: legacy.long_click };
+  return undefined;
+}
+
+/** Collapses legacy spacers, migrates long-press fields, and drops key-only fields from placeholders. */
 export function normalizeKeySlot(slot: KeySlot): KeySlot {
   if (!isPlaceholder(slot)) {
-    if (slot.kind === "key") {
-      const { kind: _kind, ...rest } = slot;
-      return rest;
-    }
-    return slot;
+    const longPress = normalizeLongPress(slot);
+    const { kind, long_press: _longPress, ...rest } = slot as KeySlot & LegacyLongPress;
+    delete rest.long_click;
+    delete rest.popup;
+    return longPress ? { ...rest, long_press: longPress } : rest;
   }
   return {
     kind: "placeholder",
@@ -204,9 +253,32 @@ function normalizeLiquid(input: Partial<LiquidConfig> | undefined, base: LiquidC
   };
 }
 
-const KEY_BEHAVIORS = [
-  "click", "long_click", "double_click", "swipe_up", "swipe_down", "swipe_left", "swipe_right",
+/**
+ * Single-action key gestures. Long press is separate because it can also be a
+ * popup list, so it is not a direct `KeySlot[behavior]` field anymore.
+ */
+export const DIRECT_KEY_BEHAVIORS = [
+  "click", "double_click", "swipe_up", "swipe_down", "swipe_left", "swipe_right",
 ] as const;
+
+export type DirectKeyBehavior = (typeof DIRECT_KEY_BEHAVIORS)[number];
+
+/** Every action a key can fire, including a long-press action (never popup items). */
+export function keyActions(key: KeySlot): ActionRef[] {
+  const actions: ActionRef[] = [];
+  for (const behavior of DIRECT_KEY_BEHAVIORS) {
+    const action = key[behavior];
+    if (action) actions.push(action);
+  }
+  if (key.long_press?.mode === "action") {
+    actions.push(key.long_press.action);
+  } else if (key.long_press?.mode === "popup") {
+    // Popup candidates are ActionRefs, so they participate in macro and page
+    // dependency tracking just like click / long_click.
+    actions.push(...key.long_press.items);
+  }
+  return actions;
+}
 
 type PageAction = Extract<ActionRef, { kind: "page" }>;
 
@@ -214,9 +286,8 @@ function eachPageAction(bundle: ProjectBundle, callback: (action: PageAction) =>
   for (const layout of bundle.layouts) {
     for (const row of layout.rows) {
       for (const key of row.keys) {
-        for (const behavior of KEY_BEHAVIORS) {
-          const action = (key as unknown as Record<string, ActionRef | undefined>)[behavior];
-          if (action?.kind === "page") callback(action as PageAction);
+        for (const action of keyActions(key)) {
+          if (action.kind === "page") callback(action as PageAction);
         }
       }
     }
@@ -266,9 +337,8 @@ function ensurePageDependencies(
     scanned.add(page.id);
     for (const row of page.rows) {
       for (const key of row.keys) {
-        for (const behavior of KEY_BEHAVIORS) {
-          const action = (key as unknown as Record<string, ActionRef | undefined>)[behavior];
-          if (!action || action.kind !== "page" || !action.id || action.id === "main") continue;
+        for (const action of keyActions(key)) {
+          if (action.kind !== "page" || !action.id || action.id === "main") continue;
           const owner = bundle.layouts.find((item) => item.landscapeId === action.id);
           if (owner) {
             action.id = owner.id;
@@ -333,9 +403,32 @@ function remapLegacyPageTargets(bundle: ProjectBundle, validIds: Set<string>): v
 }
 
 /**
+ * A layout can reference built-in macros by id. Adding the layout must also
+ * bring those macros into the bundle, otherwise validation reports that the
+ * macro does not exist and the compiled long_click points at a missing token.
+ */
+function ensureMacroDependencies(bundle: ProjectBundle): void {
+  if (!Array.isArray(bundle.macros)) bundle.macros = [];
+  const included = new Set(bundle.macros.map((item) => item.id));
+  for (const layout of bundle.layouts) {
+    for (const row of layout.rows) {
+      for (const key of row.keys) {
+        for (const action of keyActions(key)) {
+          if (action.kind !== "macro" || included.has(action.id)) continue;
+          const preset = BUILTIN_PRESETS.macros.find((item) => item.id === action.id && item.builtin);
+          if (!preset) continue;
+          bundle.macros.push(structuredClone(preset));
+          included.add(action.id);
+        }
+      }
+    }
+  }
+}
+
+/**
  * Adds a catalog layout to the bundle and its ordered layout group. Built-ins
- * are copied into project-owned pages, and Page actions in the preset are
- * linked to the pages they reference.
+ * are copied into project-owned pages, Page actions in the preset are linked
+ * to the pages they reference, and referenced built-in macros are included.
  */
 export function embedLayout(bundle: ProjectBundle, layout: LayoutPreset): LayoutPreset {
   const target = materializeLayout(bundle, layout);
@@ -344,6 +437,7 @@ export function embedLayout(bundle: ProjectBundle, layout: LayoutPreset): Layout
     bundle.layoutGroupIds.push(target.id);
   }
   ensurePageDependencies(bundle, [target], true);
+  ensureMacroDependencies(bundle);
   return target;
 }
 
@@ -562,15 +656,56 @@ function normalizeLayoutRole(layout: LayoutPreset & { pageRole?: unknown }): Lay
   return "letters";
 }
 
+/** Old editors used descriptive ids or a `layout-<n>` counter. */
+function isLegacyLayoutId(id: string): boolean {
+  return id.startsWith("custom-") || /^layout-\d+$/.test(id);
+}
+
 /**
- * Normalizes a v2, v3, or v4 bundle and returns it. v2 cards held a
- * light/dark pair; v3 split them into single-scheme cards; v4 replaces
- * mainLayoutId/pageIds with an ordered layout group and an optional default.
+ * A layout id is only a stable identifier. It must not describe the preset the
+ * page was created from, because users can reshape a page at any time.
+ */
+function migrateLegacyLayoutIds(bundle: ProjectBundle): void {
+  const mapping = new Map<string, string>();
+  const taken = new Set(bundle.layouts.map((layout) => layout.id).filter((id) => !isLegacyLayoutId(id)));
+  for (const layout of bundle.layouts) {
+    if (!isLegacyLayoutId(layout.id) || mapping.has(layout.id)) continue;
+    const next = newLayoutId(taken);
+    mapping.set(layout.id, next);
+    taken.add(next);
+  }
+  if (mapping.size === 0) return;
+
+  const remap = (id: string | undefined): string | undefined => (id && mapping.get(id)) || id;
+  for (const layout of bundle.layouts) {
+    layout.id = remap(layout.id) ?? layout.id;
+    if (layout.landscapeId) layout.landscapeId = remap(layout.landscapeId);
+    if (layout.sourcePresetId) layout.sourcePresetId = remap(layout.sourcePresetId);
+  }
+  bundle.layoutGroupIds = bundle.layoutGroupIds.map((id) => remap(id) ?? id);
+  if (bundle.defaultLayoutId) bundle.defaultLayoutId = remap(bundle.defaultLayoutId);
+  for (const device of bundle.devices) {
+    if (device.layoutId) device.layoutId = remap(device.layoutId);
+  }
+  for (const binding of bundle.schemaBindings) {
+    binding.layoutId = remap(binding.layoutId) ?? binding.layoutId;
+  }
+  eachPageAction(bundle, (action) => {
+    action.id = remap(action.id) ?? action.id;
+  });
+}
+
+/**
+ * Normalizes a v2-v6 bundle and returns it. v2 cards held a light/dark pair;
+ * v3 split them into single-scheme cards; v4 replaces mainLayoutId/pageIds
+ * with an ordered layout group and an optional default; v5 merges long_click
+ * + popup into one long_press value, with popup winning; v6 stores popup
+ * candidates as plain ActionRefs.
  */
 export function normalizeBundle(input: ProjectBundle): ProjectBundle {
   const bundle = structuredClone(input);
   bundle.format = "trime-theme-bundle";
-  bundle.schemaVersion = 4;
+  bundle.schemaVersion = 6;
   bundle.id = bundle.id || "trime-theme";
   bundle.meta = {
     ...bundle.meta,
@@ -679,6 +814,8 @@ export function normalizeBundle(input: ProjectBundle): ProjectBundle {
   bundle.customPresetKeys = bundle.customPresetKeys ?? {};
   bundle.passthrough = bundle.passthrough ?? {};
   pruneBundleLayouts(bundle);
+  ensureMacroDependencies(bundle);
+  migrateLegacyLayoutIds(bundle);
   return bundle;
 }
 
@@ -755,14 +892,35 @@ export function firstLayoutId(bundle: ProjectBundle): string {
   return bundle.defaultLayoutId ?? bundle.layoutGroupIds[0] ?? "";
 }
 
-export function uniqueId(prefix: string, taken: string[]): string {
-  let index = 1;
-  let id = `${prefix}-${index}`;
-  while (taken.includes(id)) {
-    index += 1;
-    id = `${prefix}-${index}`;
+const ID_LETTERS = "abcdefghijklmnopqrstuvwxyz";
+const ID_CHARS = `${ID_LETTERS}0123456789`;
+const SHORT_ID_LENGTH = 8;
+
+function randomBytes(length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
   }
-  return id;
+  return bytes;
+}
+
+/**
+ * Short, opaque layout id: 8 random base-36 characters, starting with a letter.
+ * It is unique enough for a project without looking like a UUID.
+ */
+export function newLayoutId(taken: Iterable<string>): string {
+  const used = new Set(taken);
+  for (const layout of BUILTIN_PRESETS.layouts) used.add(layout.id);
+  for (;;) {
+    const bytes = randomBytes(SHORT_ID_LENGTH);
+    let id = ID_LETTERS[bytes[0] % ID_LETTERS.length];
+    for (let index = 1; index < SHORT_ID_LENGTH; index += 1) {
+      id += ID_CHARS[bytes[index] % ID_CHARS.length];
+    }
+    if (!used.has(id)) return id;
+  }
 }
 
 /**
@@ -806,10 +964,10 @@ export function removeLandscapeVariant(bundle: ProjectBundle, variantId: string)
   return owner.id;
 }
 
-export function cloneLayout(layout: LayoutPreset, name: string): LayoutPreset {
+export function cloneLayout(layout: LayoutPreset, name: string, taken: Iterable<string> = []): LayoutPreset {
   const clone: LayoutPreset = {
     ...structuredClone(layout),
-    id: `custom-${layout.id}-${Date.now()}`,
+    id: newLayoutId([...taken, layout.id]),
     name,
     builtin: false,
     version: 1,
@@ -819,10 +977,10 @@ export function cloneLayout(layout: LayoutPreset, name: string): LayoutPreset {
   return clone;
 }
 
-export function newLayout(name: string): LayoutPreset {
+export function newLayout(name: string, taken: Iterable<string> = []): LayoutPreset {
   return {
     kind: "layout",
-    id: `custom-layout-${Date.now()}`,
+    id: newLayoutId(taken),
     name,
     version: 1,
     builtin: false,

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -16,19 +16,30 @@ export const BEHAVIORS = [
   ["swipe_right", "Swipe →"],
 ] as const;
 
+export type SelectorTab = "characters" | "keycodes" | "macros" | "pages" | "options";
+
+const ALL_TABS: SelectorTab[] = ["characters", "keycodes", "macros", "pages", "options"];
+
 type Props = {
   libs: PresetLibraries;
   /** Project pages reachable from a Page action. Catalog presets are never targets. */
   pageTargets: LayoutPreset[];
   targetBehavior: string;
   onAssign: (action: ActionRef) => void;
+  /** Hide tabs that do not apply to the current target. Defaults to all tabs. */
+  visibleTabs?: SelectorTab[];
 };
 
-export function Selector({ libs, pageTargets, targetBehavior, onAssign }: Props) {
-  const [tab, setTab] = useState("characters");
+export function Selector({ libs, pageTargets, targetBehavior, onAssign, visibleTabs }: Props) {
+  const [tab, setTab] = useState<SelectorTab>("characters");
   const [setId, setSetId] = useState(CHARACTER_SETS[0].id);
   const [query, setQuery] = useState("");
   const set = CHARACTER_SETS.find((item) => item.id === setId) ?? CHARACTER_SETS[0];
+  const tabs = visibleTabs && visibleTabs.length > 0 ? visibleTabs : ALL_TABS;
+
+  useEffect(() => {
+    if (!tabs.includes(tab)) setTab(tabs[0]);
+  }, [tabs, tab]);
 
   const characters = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -44,6 +55,14 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign }: Props)
     })).filter((group) => group.items.length > 0);
   }, [query]);
 
+  const macros = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return libs.macros;
+    return libs.macros.filter(
+      (item) => item.name.toLowerCase().includes(needle) || item.id.toLowerCase().includes(needle),
+    );
+  }, [libs.macros, query]);
+
   return (
     <div className="rounded-xl border border-border bg-card p-gutter">
       <div className="mb-2 flex items-center gap-stack">
@@ -52,19 +71,21 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign }: Props)
         <span className="ml-auto text-3xs text-muted-foreground">选好目标行为后，点内容写入</span>
       </div>
 
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="characters">Characters</TabsTrigger>
-          <TabsTrigger value="keycodes">Keycodes</TabsTrigger>
-          <TabsTrigger value="macros">Macros</TabsTrigger>
-          <TabsTrigger value="pages">布局</TabsTrigger>
-          <TabsTrigger value="options">Options</TabsTrigger>
-        </TabsList>
+      <Tabs value={tab} onValueChange={(value) => setTab(value as SelectorTab)}>
+        {tabs.length > 1 ? (
+          <TabsList>
+            {tabs.includes("characters") ? <TabsTrigger value="characters">Characters</TabsTrigger> : null}
+            {tabs.includes("keycodes") ? <TabsTrigger value="keycodes">Keycodes</TabsTrigger> : null}
+            {tabs.includes("macros") ? <TabsTrigger value="macros">Macros</TabsTrigger> : null}
+            {tabs.includes("pages") ? <TabsTrigger value="pages">布局</TabsTrigger> : null}
+            {tabs.includes("options") ? <TabsTrigger value="options">Options</TabsTrigger> : null}
+          </TabsList>
+        ) : null}
 
         <div className="mt-2">
           <Input className="mb-2 h-control-sm" placeholder="Search…" value={query} onChange={(event) => setQuery(event.target.value)} />
 
-          <TabsContent value="characters" className="mt-0">
+          {tabs.includes("characters") ? <TabsContent value="characters" className="mt-0">
             <div className="mb-2 flex flex-wrap gap-1">
               {CHARACTER_SETS.map((item) => (
                 <button key={item.id} type="button" title={item.description} aria-pressed={setId === item.id} className={`rounded-control border px-1.5 py-0.5 text-3xs transition-colors ${setId === item.id ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground hover:bg-surface-hover active:bg-surface-active hover:text-foreground"}`} onClick={() => setSetId(item.id)}>
@@ -81,9 +102,9 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign }: Props)
               onAssign(value.length <= 2 ? { kind: "char", value } : { kind: "text", value });
             }} />
             {characters.length === 0 ? <p className="py-3 text-center text-2xs text-muted-foreground">没有匹配的字符</p> : null}
-          </TabsContent>
+          </TabsContent> : null}
 
-          <TabsContent value="keycodes" className="mt-0 max-h-52 space-y-2 overflow-auto">
+          {tabs.includes("keycodes") ? <TabsContent value="keycodes" className="mt-0 max-h-52 space-y-2 overflow-auto">
             {keycodes.map((group) => (
               <div key={group.id}>
                 <div className="mb-1 text-3xs uppercase tracking-wider text-muted-foreground">{group.label}</div>
@@ -92,20 +113,21 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign }: Props)
                 </div>
               </div>
             ))}
-          </TabsContent>
+          </TabsContent> : null}
 
-          <TabsContent value="macros" className="mt-0 max-h-52 overflow-auto">
+          {tabs.includes("macros") ? <TabsContent value="macros" className="mt-0 max-h-52 overflow-auto">
             <div className="grid grid-cols-[repeat(auto-fill,minmax(74px,1fr))] gap-1">
-              {libs.macros.map((item) => (
+              {macros.map((item) => (
                 <button key={item.id} type="button" className="min-h-control whitespace-normal break-words rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign({ kind: "macro", id: item.id })}>
                   {item.name}
                   <span className="block text-4xs text-muted-foreground">{item.builtin ? "builtin" : "custom"}</span>
                 </button>
               ))}
+              {macros.length === 0 ? <p className="col-span-full py-3 text-center text-2xs text-muted-foreground">没有匹配的宏</p> : null}
             </div>
-          </TabsContent>
+          </TabsContent> : null}
 
-          <TabsContent value="pages" className="mt-0 max-h-52 overflow-auto">
+          {tabs.includes("pages") ? <TabsContent value="pages" className="mt-0 max-h-52 overflow-auto">
             <div className="grid grid-cols-[repeat(auto-fill,minmax(74px,1fr))] gap-1">
               <button type="button" className="min-h-control whitespace-normal break-words rounded border border-primary/40 bg-primary/5 px-1 py-1 text-2xs" onClick={() => onAssign({ kind: "page", id: "main" })}>
                 默认布局
@@ -118,9 +140,9 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign }: Props)
                 </button>
               ))}
             </div>
-          </TabsContent>
+          </TabsContent> : null}
 
-          <TabsContent value="options" className="mt-0 space-y-2">
+          {tabs.includes("options") ? <TabsContent value="options" className="mt-0 space-y-2">
             <div>
               <div className="mb-1 text-3xs uppercase tracking-wider text-muted-foreground">Toggles</div>
               <div className="grid grid-cols-2 gap-1">
@@ -133,7 +155,7 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign }: Props)
                 {COMMANDS.map((item) => <button key={item.value} type="button" className="rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign({ kind: "command", value: item.value, option: item.option })}>{item.label}</button>)}
               </div>
             </div>
-          </TabsContent>
+          </TabsContent> : null}
         </div>
       </Tabs>
     </div>

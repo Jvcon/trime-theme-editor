@@ -8,7 +8,7 @@ import { Select } from "@/components/ui/select";
 import { macroId, macroToken } from "../compiler";
 import { KEYCODES } from "../catalogs";
 import type { MacroPreset, PresetLibraries, ProjectBundle } from "../types";
-import { cloneMacro, newMacro } from "../utils";
+import { cloneMacro, DIRECT_KEY_BEHAVIORS, newMacro } from "../utils";
 
 type Props = {
   project: ProjectBundle;
@@ -34,9 +34,19 @@ export function MacrosPanel({ project, libs, mutate, setMessage }: Props) {
   const clearReferences = (draft: ProjectBundle, id: string) => {
     for (const layout of draft.layouts) {
       for (const row of layout.rows) for (const key of row.keys) {
-        for (const behavior of ["click", "long_click", "double_click", "swipe_up", "swipe_down", "swipe_left", "swipe_right"] as const) {
-          const action = (key as unknown as Record<string, { kind: string; id?: string } | undefined>)[behavior];
-          if (action?.kind === "macro" && action.id === id) (key as unknown as Record<string, unknown>)[behavior] = undefined;
+        for (const behavior of DIRECT_KEY_BEHAVIORS) {
+          const action = key[behavior];
+          if (action?.kind === "macro" && action.id === id) delete key[behavior];
+        }
+        if (key.long_press?.mode === "action" && key.long_press.action.kind === "macro" && key.long_press.action.id === id) {
+          delete key.long_press;
+        }
+        if (key.long_press?.mode === "popup") {
+          const items = key.long_press.items.filter(
+            (item) => !(item.kind === "macro" && item.id === id),
+          );
+          if (items.length > 0) key.long_press = { mode: "popup", items };
+          else delete key.long_press;
         }
       }
     }

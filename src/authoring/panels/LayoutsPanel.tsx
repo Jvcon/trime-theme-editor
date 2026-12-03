@@ -8,11 +8,11 @@ import { Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ActionField } from "../components/ActionField";
 import { KeyboardPreview, type DropPosition, type KeyPosition } from "../components/KeyboardPreview";
-import { BEHAVIORS, Selector } from "../components/Selector";
+import { BEHAVIORS, Selector, type SelectorTab } from "../components/Selector";
 import { LAYOUT_RULES } from "../devicePresets";
 import { devicesUsingLayout, impactLabel } from "../impact";
 import type { ActionRef, KeySlot, LayoutPreset, Orientation, PresetLibraries, ProjectBundle } from "../types";
-import { actionLabel, addLandscapeVariant, cloneLayout, embedLayout, firstLayoutId, fitLayoutRows, fitRowWidths, groupLayouts, isPlaceholder, newLayout, pruneBundleLayouts, reflowLayoutRows, removeLandscapeVariant, tokenValue } from "../utils";
+import { actionLabel, addLandscapeVariant, cloneLayout, embedLayout, firstLayoutId, fitLayoutRows, fitRowWidths, groupLayouts, isPlaceholder, keyActions, newLayout, pruneBundleLayouts, reflowLayoutRows, removeLandscapeVariant, tokenValue } from "../utils";
 
 type Props = {
   project: ProjectBundle;
@@ -45,8 +45,26 @@ const KEY_COLOR_FIELDS = [
   ["hilited_key_border_color", "Pressed border"],
 ] as const;
 
-const targetOf = (slot: KeySlot | undefined, behavior: Behavior): ActionRef | undefined =>
-  slot ? (slot as unknown as Record<string, ActionRef | undefined>)[behavior] : undefined;
+const targetOf = (slot: KeySlot | undefined, behavior: Behavior): ActionRef | undefined => {
+  if (!slot) return undefined;
+  if (behavior === "long_click") return slot.long_press?.mode === "action" ? slot.long_press.action : undefined;
+  return slot[behavior];
+};
+
+/** Which quick-picker tabs make sense for the current action type. */
+function tabsForAction(action: ActionRef | undefined): SelectorTab[] {
+  if (!action) return [];
+  switch (action.kind) {
+    case "char":
+    case "text": return ["characters"];
+    case "key": return ["keycodes"];
+    case "macro": return ["macros"];
+    case "page": return ["pages"];
+    case "toggle":
+    case "command": return ["options"];
+    case "preset": return [];
+  }
+}
 
 /** Theme cards store CSS hex; Trime writes colours as 0xAARRGGBB. */
 function toTrimeColor(value: string): string {
@@ -107,20 +125,34 @@ export function LayoutsPanel({
   };
 
   const createBlank = () => {
-    const blank = newLayout("新布局");
+    let createdId = "";
     mutate((draft) => {
+      const blank = newLayout("新布局", draft.layouts.map((item) => item.id));
       draft.layouts.push(blank);
       draft.layoutGroupIds.push(blank.id);
       if (!draft.defaultLayoutId) draft.defaultLayoutId = blank.id;
       pruneBundleLayouts(draft);
+      createdId = blank.id;
     });
-    choose(blank.id);
+    choose(createdId);
     setMessage("已新建空白布局");
   };
 
   useEffect(() => {
     onPreviewOrientation?.(activeIsVariant ? "landscape" : "portrait");
   }, [activeIsVariant, onPreviewOrientation]);
+
+  const selectedKey = selected && layout ? layout.rows[selected.row]?.keys[selected.key] : undefined;
+  const [longMode, setLongMode] = useState<"action" | "popup">("action");
+  const [activePopupRow, setActivePopupRow] = useState<number | null>(null);
+  useEffect(() => {
+    const popup = selectedKey?.long_press?.mode === "popup" ? selectedKey.long_press.items : [];
+    setLongMode(selectedKey?.long_press?.mode ?? "action");
+    setActivePopupRow(popup.length > 0 ? 0 : null);
+    setNewPopup("");
+    // Only follow selection changes: clearing the last popup item should not
+    // jump the editor back to action mode.
+  }, [selected?.row, selected?.key]);
 
   if (!layout) {
     const available = libs.layouts.filter(
@@ -137,7 +169,7 @@ export function LayoutsPanel({
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             <Select className="h-control w-44" value="" onChange={(event) => addLayout(event.target.value)}>
               <option value="">添加内置布局…</option>
-              {available.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.role ?? "letters"}</option>)}
+              {available.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.role ?? "letters"}{item.author ? ` · ${item.author}` : ""}</option>)}
             </Select>
             <Button size="sm" variant="outline" onClick={createBlank}><Plus />新建空白布局</Button>
           </div>
@@ -146,7 +178,6 @@ export function LayoutsPanel({
     );
   }
 
-  const selectedKey = selected ? layout.rows[selected.row]?.keys[selected.key] : undefined;
   const selectedPlaceholder = Boolean(selectedKey && isPlaceholder(selectedKey));
   const keyCount = layout.rows.reduce((sum, row) => sum + row.keys.filter((key) => !isPlaceholder(key)).length, 0);
   const gapCount = layout.rows.reduce((sum, row) => sum + row.keys.filter((key) => isPlaceholder(key)).length, 0);
@@ -186,9 +217,71 @@ export function LayoutsPanel({
       return;
     }
     updateKey((key) => {
-      const record = key as unknown as Record<string, unknown>;
-      if (action) record[behavior] = action;
-      else delete record[behavior];
+      if (behavior === "long_click") {
+        // Setting a long-press action replaces any popup candidate list.
+        if (action) key.long_press = { mode: "action", action };
+        else delete key.long_press;
+        return;
+      }
+      if (action) key[behavior] = action;
+      else delete key[behavior];
+    });
+  };
+
+  const selectedPopupItems: ActionRef[] = selectedKey?.long_press?.mode === "popup" ? selectedKey.long_press.items : [];
+  const activePopupItem = activePopupRow === null ? undefined : selectedPopupItems[activePopupRow];
+  const popupTabs = activePopupItem ? tabsForAction(activePopupItem) : [];
+
+  /** Popup edits switch the key into popup mode, replacing any long-press action. */
+  const editPopup = (fn: (items: ActionRef[]) => ActionRef[]) => {
+    updateKey((key) => {
+      const current = key.long_press?.mode === "popup" ? key.long_press.items : [];
+      const items = fn([...current]);
+      if (items.length > 0) key.long_press = { mode: "popup", items };
+      else delete key.long_press;
+    });
+  };
+
+  const setPopupItem = (index: number, item: ActionRef) => {
+    editPopup((items) => items.map((current, i) => (i === index ? item : current)));
+  };
+
+  const addPopupItem = () => {
+    const index = selectedPopupItems.length;
+    editPopup((items) => [...items, { kind: "char", value: "" }]);
+    setActivePopupRow(index);
+  };
+
+  const addPopupText = (value: string) => {
+    if (!value) return;
+    const index = selectedPopupItems.length;
+    editPopup((items) => [...items, { kind: "text", value }]);
+    setActivePopupRow(index);
+  };
+
+  const removePopupItem = (index: number) => {
+    editPopup((items) => items.filter((_, i) => i !== index));
+    setActivePopupRow((target) => {
+      if (target === null) return null;
+      const nextLength = selectedPopupItems.length - 1;
+      if (nextLength <= 0) return null;
+      if (target === index) return Math.min(index, nextLength - 1);
+      return target > index ? target - 1 : target;
+    });
+  };
+
+  const movePopupItem = (index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= selectedPopupItems.length) return;
+    editPopup((items) => {
+      const next = [...items];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+    setActivePopupRow((current) => {
+      if (current === index) return target;
+      if (current === target) return index;
+      return current;
     });
   };
 
@@ -325,15 +418,18 @@ export function LayoutsPanel({
   };
 
   const duplicateLayout = () => {
-    const clone = cloneLayout(layout, `${layout.name} 副本`);
+    let created: LayoutPreset | undefined;
     mutate((draft) => {
+      const source = draft.layouts.find((item) => item.id === layout.id) ?? layout;
+      const clone = cloneLayout(source, `${source.name} 副本`, draft.layouts.map((item) => item.id));
+      created = clone;
       draft.layouts.push(clone);
       draft.layoutGroupIds.push(clone.id);
       if (!draft.defaultLayoutId) draft.defaultLayoutId = clone.id;
       pruneBundleLayouts(draft);
     });
-    choose(clone.id);
-    setMessage(`已复制布局：${clone.name}`);
+    choose(created?.id ?? "");
+    setMessage(`已复制布局：${created?.name ?? layout.name}`);
   };
 
   const createLandscapeVariant = () => {
@@ -432,7 +528,7 @@ export function LayoutsPanel({
         {availableLayouts.length > 0 ? (
           <Select className="h-control-xs w-32 text-2xs" value="" onChange={(event) => addLayout(event.target.value)}>
             <option value="">+ 添加布局</option>
-            {availableLayouts.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.role ?? "letters"}</option>)}
+            {availableLayouts.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.role ?? "letters"}{item.author ? ` · ${item.author}` : ""}</option>)}
           </Select>
         ) : null}
         <Button size="sm" variant="ghost" className="h-control-xs px-1 text-2xs" onClick={createBlank}><Plus className="size-3" />Blank</Button>
@@ -466,6 +562,7 @@ export function LayoutsPanel({
           {layout.sourcePresetId
             ? <Badge variant="muted">preset: {layout.sourcePresetId}</Badge>
             : layout.builtin ? <Badge variant="muted">builtin</Badge> : <Badge variant="success">custom</Badge>}
+          {layout.author ? <Badge variant="muted">by {layout.author}</Badge> : null}
           {!activeIsVariant ? (
             isDefault
               ? <Button size="sm" variant="ghost" className="h-control-sm text-2xs" onClick={clearDefault}>取消默认</Button>
@@ -508,7 +605,7 @@ export function LayoutsPanel({
             <div className="mb-2 flex items-center gap-stack">
               <span className="text-xs font-medium">键盘编辑</span>
               <Badge variant="muted">{layout.name}</Badge>
-              <span className="ml-auto text-3xs text-muted-foreground">点击选键 · 拖拽移动 · 长按 popup</span>
+              <span className="ml-auto text-3xs text-muted-foreground">点击选键 · 拖拽移动 · 长按动作/popup</span>
             </div>
             <KeyboardPreview
               project={project}
@@ -723,12 +820,16 @@ export function LayoutsPanel({
                     <div className="space-y-2 border-t border-border pt-2">
                       <div className="flex flex-wrap items-center gap-stack">
                         <Label>行为</Label>
-                        <span className="text-3xs text-muted-foreground">选择目标行为，再编辑或插入内容</span>
+                        <span className="text-3xs text-muted-foreground">选择目标行为，再编辑或插入内容。长按可切换单一动作或 popup 候选。</span>
                       </div>
                       <div className="flex flex-wrap gap-1">
                         {BEHAVIORS.map(([behavior, label]) => {
                           const action = targetOf(selectedKey, behavior);
+                          const present = behavior === "long_click" ? Boolean(selectedKey?.long_press) : Boolean(action);
                           const active = targetBehavior === behavior;
+                          const title = behavior === "long_click" && selectedKey?.long_press?.mode === "popup"
+                            ? `popup: ${selectedKey.long_press.items.join(" / ")}`
+                            : actionLabel(action, libs);
                           return (
                             <span
                               key={behavior}
@@ -738,13 +839,13 @@ export function LayoutsPanel({
                                 type="button"
                                 aria-pressed={active}
                                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 transition-colors ${active ? "" : "hover:bg-surface-hover active:bg-surface-active hover:text-foreground"}`}
-                                title={actionLabel(action, libs)}
+                                title={title}
                                 onClick={() => setTargetBehavior(behavior)}
                               >
                                 {label}
-                                <span className={`size-1.5 rounded-full ${action ? "bg-success" : "bg-border"}`} />
+                                <span className={`size-1.5 rounded-full ${present ? "bg-success" : "bg-border"}`} />
                               </button>
-                              {action ? (
+                              {present ? (
                                 <button
                                   type="button"
                                   aria-label={`Clear ${label}`}
@@ -759,62 +860,119 @@ export function LayoutsPanel({
                           );
                         })}
                       </div>
-                      <div className="grid grid-cols-1 gap-2 lg:grid-cols-[minmax(0,3fr)_minmax(0,7fr)]">
-                        <div className="rounded border border-primary/40 bg-primary/5 p-2">
-                          <ActionField action={targetOf(selectedKey, targetBehavior)} libs={libs} pageTargets={group} onChange={(action) => setBehavior(targetBehavior, action)} />
-                        </div>
-                        <Selector
-                          libs={libs}
-                          pageTargets={group}
-                          targetBehavior={targetBehavior}
-                          onAssign={(action) => {
-                            if (!selected) return setMessage("先在预览或行编辑器中点击一个键");
-                            setBehavior(targetBehavior, action);
-                          }}
-                        />
-                      </div>
 
-                      <div className="space-y-1 border-t border-border pt-2">
-                        <Label>Popup（长按候选）</Label>
-                        <p className="text-3xs text-muted-foreground">每项是上屏文本；支持增删、排序。popup 非空时 long_click 不会触发。</p>
-                        {selectedKey.popup?.length ? (
-                          <div className="space-y-1">
-                            {selectedKey.popup.map((item, index, items) => (
-                              <div key={`${item}-${index}`} className="flex items-center gap-1">
-                                <Input value={item} onChange={(event) => updateKey((key) => { key.popup = (key.popup ?? []).map((value, i) => (i === index ? event.target.value : value)); })} />
-                                <Button size="sm" variant="ghost" className="h-control-sm px-1" disabled={index === 0} onClick={() => updateKey((key) => {
-                                  const next = [...(key.popup ?? [])];
-                                  [next[index - 1], next[index]] = [next[index], next[index - 1]];
-                                  key.popup = next;
-                                })}><ArrowUp /></Button>
-                                <Button size="sm" variant="ghost" className="h-control-sm px-1" disabled={index === items.length - 1} onClick={() => updateKey((key) => {
-                                  const next = [...(key.popup ?? [])];
-                                  [next[index + 1], next[index]] = [next[index], next[index + 1]];
-                                  key.popup = next;
-                                })}><ArrowDown /></Button>
-                                <Button size="sm" variant="ghost" className="h-control-sm px-1 text-destructive" onClick={() => updateKey((key) => { key.popup = (key.popup ?? []).filter((_, i) => i !== index); })}>×</Button>
-                              </div>
+                      {targetBehavior === "long_click" ? (
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-3xs text-muted-foreground">长按模式</span>
+                            {([["action", "单一动作"], ["popup", "候选 popup"]] as const).map(([mode, label]) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                aria-pressed={longMode === mode}
+                                className={`rounded-control border px-1.5 py-0.5 text-3xs transition-colors ${longMode === mode ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground hover:bg-surface-hover active:bg-surface-active hover:text-foreground"}`}
+                                onClick={() => setLongMode(mode)}
+                              >
+                                {label}
+                              </button>
                             ))}
                           </div>
-                        ) : <p className="text-2xs text-muted-foreground">没有 popup。</p>}
-                        <div className="flex gap-1">
-                          <Input value={newPopup} placeholder="新增 popup 文本（可粘贴多项）" onChange={(event) => setNewPopup(event.target.value)} onKeyDown={(event) => {
-                            if (event.key !== "Enter" || !newPopup) return;
-                            updateKey((key) => { key.popup = [...(key.popup ?? []), newPopup]; });
-                            setNewPopup("");
-                          }} />
-                          <Button size="sm" variant="outline" className="h-control" disabled={!newPopup} onClick={() => {
-                            updateKey((key) => { key.popup = [...(key.popup ?? []), newPopup]; });
-                            setNewPopup("");
-                          }}>+ Add</Button>
+                          <p className="text-3xs text-muted-foreground">
+                            {longMode === "popup"
+                              ? "每行复用单动作编辑器；新增只开放 Character / Text / Macro preset，导入的其它动作类型保留。"
+                              : "选择一个动作；与 popup 候选互斥，写入动作会替换候选列表。"}
+                          </p>
                         </div>
-                        <Button size="sm" variant="outline" className="h-control-sm w-full" onClick={() => {
-                          const items = newPopup.split(/[\n,，、\s]+/).filter(Boolean);
-                          if (!items.length) return;
-                          updateKey((key) => { key.popup = [...(key.popup ?? []), ...items]; });
-                          setNewPopup("");
-                        }}>Bulk add pasted text</Button>
-                      </div>
+                      ) : null}
+
+                      {targetBehavior === "long_click" && longMode === "popup" ? (
+                        <div className="grid grid-cols-1 gap-2 lg:grid-cols-[minmax(0,3fr)_minmax(0,7fr)]">
+                          <div className="space-y-2">
+                            {selectedPopupItems.length > 0 ? (
+                              <div className="space-y-2">
+                                {selectedPopupItems.map((item, index, items) => (
+                                  <div
+                                    key={index}
+                                    onClick={() => setActivePopupRow(index)}
+                                    className={`space-y-2 rounded border p-2 transition-colors ${activePopupRow === index ? "border-primary/40 bg-primary/5" : "border-border bg-muted/10"}`}
+                                  >
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-2xs font-medium">#{index + 1}</span>
+                                      <Badge variant="muted">{item.kind}</Badge>
+                                      <span className="ml-auto" />
+                                      <Button size="sm" variant="ghost" className="h-control-xs px-1" disabled={index === 0} onClick={(event) => { event.stopPropagation(); movePopupItem(index, -1); }}><ArrowUp /></Button>
+                                      <Button size="sm" variant="ghost" className="h-control-xs px-1" disabled={index === items.length - 1} onClick={(event) => { event.stopPropagation(); movePopupItem(index, 1); }}><ArrowDown /></Button>
+                                      <Button size="sm" variant="ghost" className="h-control-xs px-1 text-destructive" onClick={(event) => { event.stopPropagation(); removePopupItem(index); }}>×</Button>
+                                    </div>
+                                    <ActionField
+                                      action={item}
+                                      libs={libs}
+                                      pageTargets={group}
+                                      allowedKinds={["char", "text", "macro"]}
+                                      allowNone={false}
+                                      onChange={(action) => {
+                                        if (!action) removePopupItem(index);
+                                        else setPopupItem(index, action);
+                                      }}
+                                    />
+                                  </div>
+                                ))}
+                              </div>
+                            ) : <p className="text-2xs text-muted-foreground">没有 popup 候选。</p>}
+                            <div className="flex flex-wrap gap-1">
+                              <Input className="min-w-32 flex-1" value={newPopup} placeholder="新增文本候选（可粘贴多项）" onChange={(event) => setNewPopup(event.target.value)} onKeyDown={(event) => {
+                                if (event.key !== "Enter" || !newPopup) return;
+                                addPopupText(newPopup);
+                                setNewPopup("");
+                              }} />
+                              <Button size="sm" variant="outline" className="h-control" disabled={!newPopup} onClick={() => {
+                                addPopupText(newPopup);
+                                setNewPopup("");
+                              }}>+ 文本</Button>
+                              <Button size="sm" variant="outline" className="h-control" onClick={addPopupItem}>+ 候选</Button>
+                            </div>
+                            <Button size="sm" variant="outline" className="h-control-sm w-full" onClick={() => {
+                              const values = newPopup.split(/[\n,，、\s]+/).filter(Boolean);
+                              if (!values.length) return;
+                              const index = selectedPopupItems.length;
+                              editPopup((current) => [...current, ...values.map((value) => ({ kind: "text" as const, value }))]);
+                              setActivePopupRow(index);
+                              setNewPopup("");
+                            }}>Bulk add pasted text</Button>
+                          </div>
+
+                          <div>
+                            {activePopupRow !== null && activePopupItem && popupTabs.length > 0 ? (
+                              <Selector
+                                libs={libs}
+                                pageTargets={group}
+                                targetBehavior={`popup #${activePopupRow + 1} · ${activePopupItem.kind}`}
+                                visibleTabs={popupTabs}
+                                onAssign={(action) => setPopupItem(activePopupRow, action)}
+                              />
+                            ) : (
+                              <p className="rounded-xl border border-border bg-card p-gutter text-2xs text-muted-foreground">
+                                {activePopupItem ? "这个候选类型没有快速选择项，请在左侧直接编辑。" : "先添加或选择一个候选。"}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-2 lg:grid-cols-[minmax(0,3fr)_minmax(0,7fr)]">
+                          <div className="rounded border border-primary/40 bg-primary/5 p-2">
+                            <ActionField action={targetOf(selectedKey, targetBehavior)} libs={libs} pageTargets={group} onChange={(action) => setBehavior(targetBehavior, action)} />
+                          </div>
+                          <Selector
+                            libs={libs}
+                            pageTargets={group}
+                            targetBehavior={targetBehavior}
+                            onAssign={(action) => {
+                              if (!selected) return setMessage("先在预览或行编辑器中点击一个键");
+                              setBehavior(targetBehavior, action);
+                            }}
+                          />
+                        </div>
+                      )}
                     </div>
                   </>
                   )
@@ -835,10 +993,7 @@ function pageActionCount(project: ProjectBundle, layoutId: string): number {
   for (const layout of project.layouts) {
     for (const row of layout.rows) {
       for (const key of row.keys) {
-        for (const [behavior] of BEHAVIORS) {
-          const action = (key as unknown as Record<string, ActionRef | undefined>)[behavior];
-          if (action?.kind === "page" && action.id === layoutId) count += 1;
-        }
+        count += keyActions(key).filter((action) => action.kind === "page" && action.id === layoutId).length;
       }
     }
   }
@@ -849,11 +1004,19 @@ function clearPageActions(draft: ProjectBundle, layoutId: string): void {
   for (const layout of draft.layouts) {
     for (const row of layout.rows) {
       for (const key of row.keys) {
-        for (const [behavior] of BEHAVIORS) {
-          const action = (key as unknown as Record<string, ActionRef | undefined>)[behavior];
-          if (action?.kind === "page" && action.id === layoutId) {
-            delete (key as unknown as Record<string, unknown>)[behavior];
-          }
+        for (const behavior of ["click", "double_click", "swipe_up", "swipe_down", "swipe_left", "swipe_right"] as const) {
+          const action = key[behavior];
+          if (action?.kind === "page" && action.id === layoutId) delete key[behavior];
+        }
+        if (key.long_press?.mode === "action" && key.long_press.action.kind === "page" && key.long_press.action.id === layoutId) {
+          delete key.long_press;
+        }
+        if (key.long_press?.mode === "popup") {
+          const items = key.long_press.items.filter(
+            (item) => !(item.kind === "page" && item.id === layoutId),
+          );
+          if (items.length > 0) key.long_press = { mode: "popup", items };
+          else delete key.long_press;
         }
       }
     }

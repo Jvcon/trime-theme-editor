@@ -133,7 +133,7 @@ describe("v2 theme migration", () => {
     delete legacy.customThemeCards;
 
     const normalized = normalizeBundle(legacy as never);
-    expect(normalized.schemaVersion).toBe(4);
+    expect(normalized.schemaVersion).toBe(6);
     expect(normalized.theme.light.id).toBe("alucard");
     expect(normalized.theme.light.builtin).toBe(true);
     expect(normalized.theme.dark.id).toBe("dracula");

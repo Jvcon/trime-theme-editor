@@ -168,9 +168,11 @@ describe("layout retention when switching the main layout", () => {
   it("survives normalization and a JSON round trip", () => {
     const bundle = customizedMain();
     const normalized = normalizeBundle(bundle);
-    expect(normalized.layouts.some((layout) => layout.id === "custom-qwerty26")).toBe(true);
+    const custom = normalized.layouts.find((layout) => layout.name === "26 键（自定义）");
+    expect(custom?.id).toMatch(/^[a-z][a-z0-9]{7}$/);
+    expect(custom?.rows[0]?.height).toBe(61);
     const roundTripped = normalizeBundle(JSON.parse(JSON.stringify(normalized)));
-    expect(roundTripped.layouts.some((layout) => layout.id === "custom-qwerty26")).toBe(true);
+    expect(roundTripped.layouts.find((layout) => layout.name === "26 键（自定义）")?.id).toBe(custom?.id);
   });
 
   it("keeps every embedded built-in in the layout group", () => {

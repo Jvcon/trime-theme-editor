@@ -151,6 +151,12 @@ function k(click: ActionRef, style = "default", width = 10, extra: Partial<KeySl
   return { click, style, width, ...extra };
 }
 
+const longAction = (action: ActionRef): KeySlot["long_press"] => ({ mode: "action", action });
+const longPopup = (items: string[]): KeySlot["long_press"] => ({
+  mode: "popup",
+  items: items.map((value) => ({ kind: "text", value })),
+});
+
 function spacer(width: number): KeySlot {
   return { kind: "placeholder", width };
 }
@@ -158,22 +164,44 @@ function spacer(width: number): KeySlot {
 const mainRows: LayoutRow[] = [
   { height: 52, keys: "qwertyuiop".split("").map((c) => k(ch(c), "default", 10, {
     label: c.toUpperCase(),
-    ...(c === "o" ? { long_click: macro("pair-paren"), label_symbol: "()" } : {}),
+    ...(c === "o" ? { long_press: longAction(macro("pair-paren")), label_symbol: "()" } : {}),
   })) },
   { height: 52, keys: [spacer(5), ..."asdfghjkl".split("").map((c) => k(ch(c), "default", 10, {
     label: c.toUpperCase(),
-    ...(c === "h" ? { long_click: macro("pair-bracket"), label_symbol: "[]" } : {}),
-    ...(c === "j" ? { long_click: macro("pair-brace"), label_symbol: "{}" } : {}),
+    ...(c === "h" ? { long_press: longAction(macro("pair-bracket")), label_symbol: "[]" } : {}),
+    ...(c === "j" ? { long_press: longAction(macro("pair-brace")), label_symbol: "{}" } : {}),
   })), spacer(5)] },
   { height: 52, keys: [k(key("Shift_L"), "modifier", 15, { label: "Shift" }), ..."zxcvbnm".split("").map((c) => k(ch(c), "default", 10, { label: c.toUpperCase() })), k(key("BackSpace"), "modifier", 15, { label: "⌫" })] },
   { height: 52, keys: [
     k(key("Mode_switch"), "modifier", 15, { label: "中/英" }),
     k(page("symbols"), "modifier", 10, { label: "符号" }),
-    k(ch("，"), "default", 10, { label: "，", long_click: ch("、"), popup: ["，", "、", "；", "："] }),
+    k(ch("，"), "default", 10, { label: "，", long_press: longPopup(["，", "、", "；", "："]) }),
     k(key("space"), "space", 30, { label: "" }),
-    k(ch("。"), "default", 10, { label: "。", long_click: ch("？"), popup: ["。", "！", "？", "…"] }),
+    k(ch("。"), "default", 10, { label: "。", long_press: longPopup(["。", "！", "？", "…"]) }),
     k(ch("/"), "default", 10, { label: "/" }),
     k(key("Return"), "enter", 15, { label: "Enter" }),
+  ] },
+];
+
+/**
+ * Ques 26-key layout by Jacques. It keeps the standard letter block but uses a
+ * symbols-first bottom row with wider space and return keys.
+ */
+const jacques26Rows: LayoutRow[] = [
+  structuredClone(mainRows[0]),
+  structuredClone(mainRows[1]),
+  { height: 52, keys: [
+    k(key("Shift_L"), "modifier", 15, { label: "⇧" }),
+    ..."zxcvbnm".split("").map((c) => k(ch(c), "default", 10, { label: c.toUpperCase() })),
+    k(key("BackSpace"), "modifier", 15, { label: "⌫" }),
+  ] },
+  { height: 52, keys: [
+    k(page("symbols"), "modifier", 11.765, { label: "?123" }),
+    k(ch("，"), "default", 11.765, { label: ",", long_press: longPopup(["，", "、", "；", "："]) }),
+    k(key("Mode_switch"), "modifier", 11.765, { label: "中/英" }),
+    k(key("space"), "space", 35.293, { label: "" }),
+    k(ch("。"), "default", 11.765, { label: "。", long_press: longPopup(["。", "！", "？", "…", "&", "……", "$", "——"]) }),
+    k(key("Return"), "enter", 17.647, { label: "↵" }),
   ] },
 ];
 
@@ -197,7 +225,7 @@ const symbolRows: LayoutRow[] = [
 const combine = (first: string, second: string, width: number): KeySlot =>
   k(ch(first), "default", width, {
     label: `${first.toUpperCase()}/${second.toUpperCase()}`,
-    long_click: ch(second),
+    long_press: longAction(ch(second)),
   });
 
 const eighteenRows: LayoutRow[] = [
@@ -228,9 +256,9 @@ const eighteenRows: LayoutRow[] = [
     k(page("number"), "modifier", 12, { label: "123" }),
     k(page("symbols"), "modifier", 10, { label: "简" }),
     k(key("Mode_switch"), "modifier", 10, { label: "中" }),
-    k(ch("，"), "default", 8, { label: "，", popup: ["，", "、", "；", "："] }),
+    k(ch("，"), "default", 8, { label: "，", long_press: longPopup(["，", "、", "；", "："]) }),
     k(key("space"), "space", 28, { label: "" }),
-    k(ch("。"), "default", 8, { label: "。", popup: ["。", "！", "？", "…"] }),
+    k(ch("。"), "default", 8, { label: "。", long_press: longPopup(["。", "！", "？", "…"]) }),
     k(ch("/"), "default", 8, { label: "/" }),
     k(key("Return"), "enter", 16, { label: "Enter" }),
   ] },
@@ -264,9 +292,9 @@ const fourteenRows: LayoutRow[] = [
     k(page("number"), "modifier", 12, { label: "123" }),
     k(page("symbols"), "modifier", 8, { label: "简" }),
     k(key("Mode_switch"), "modifier", 8, { label: "中" }),
-    k(ch("，"), "default", 7, { label: "，", long_click: ch("、"), popup: ["，", "、", "；", "："] }),
+    k(ch("，"), "default", 7, { label: "，", long_press: longPopup(["，", "、", "；", "："]) }),
     k(key("space"), "space", 40, { label: "" }),
-    k(ch("。"), "default", 7, { label: "。", long_click: ch("？"), popup: ["。", "！", "？", "…"] }),
+    k(ch("。"), "default", 7, { label: "。", long_press: longPopup(["。", "！", "？", "…"]) }),
     k(ch("/"), "default", 6, { label: "/" }),
     k(key("Return"), "enter", 12, { label: "Enter" }),
   ] },
@@ -275,22 +303,22 @@ const fourteenRows: LayoutRow[] = [
 /** 9-key T9 layout: letters are grouped by phone keypad. */
 const nineRows: LayoutRow[] = [
   { height: 54, keys: [
-    k(ch("a"), "default", 25, { label: "ABC", long_click: ch("2") }),
-    k(ch("d"), "default", 25, { label: "DEF", long_click: ch("3") }),
-    k(ch("g"), "default", 25, { label: "GHI", long_click: ch("4") }),
+    k(ch("a"), "default", 25, { label: "ABC", long_press: longAction(ch("2")) }),
+    k(ch("d"), "default", 25, { label: "DEF", long_press: longAction(ch("3")) }),
+    k(ch("g"), "default", 25, { label: "GHI", long_press: longAction(ch("4")) }),
     k(key("BackSpace"), "modifier", 25, { label: "⌫" }),
   ] },
   { height: 54, keys: [
-    k(ch("j"), "default", 25, { label: "JKL", long_click: ch("5") }),
-    k(ch("m"), "default", 25, { label: "MNO", long_click: ch("6") }),
-    k(ch("p"), "default", 25, { label: "PQRS", long_click: ch("7") }),
+    k(ch("j"), "default", 25, { label: "JKL", long_press: longAction(ch("5")) }),
+    k(ch("m"), "default", 25, { label: "MNO", long_press: longAction(ch("6")) }),
+    k(ch("p"), "default", 25, { label: "PQRS", long_press: longAction(ch("7")) }),
     k(key("Mode_switch"), "modifier", 25, { label: "中" }),
   ] },
   { height: 54, keys: [
-    k(ch("t"), "default", 25, { label: "TUV", long_click: ch("8") }),
-    k(ch("w"), "default", 25, { label: "WXYZ", long_click: ch("9") }),
-    k(ch("，"), "default", 25, { label: "，", popup: ["，", "、", "；", "："] }),
-    k(ch("。"), "default", 25, { label: "。", popup: ["。", "！", "？", "…"] }),
+    k(ch("t"), "default", 25, { label: "TUV", long_press: longAction(ch("8")) }),
+    k(ch("w"), "default", 25, { label: "WXYZ", long_press: longAction(ch("9")) }),
+    k(ch("，"), "default", 25, { label: "，", long_press: longPopup(["，", "、", "；", "："]) }),
+    k(ch("。"), "default", 25, { label: "。", long_press: longPopup(["。", "！", "？", "…"]) }),
   ] },
   { height: 50, keys: [
     k(page("number"), "modifier", 20, { label: "123" }),
@@ -302,6 +330,7 @@ const nineRows: LayoutRow[] = [
 
 export const LAYOUTS: LayoutPreset[] = [
   { kind: "layout", id: "qwerty26", name: "26 键", version: 1, builtin: true, role: "letters", rows: mainRows },
+  { kind: "layout", id: "qwerty26-jacques", name: "26 键 · Jacques", author: "Jacques", version: 1, builtin: true, role: "letters", rows: jacques26Rows },
   { kind: "layout", id: "qwerty18", name: "18 键", version: 1, builtin: true, role: "letters", rows: eighteenRows },
   { kind: "layout", id: "qwerty14", name: "14 键", version: 1, builtin: true, role: "letters", rows: fourteenRows },
   { kind: "layout", id: "qwerty9", name: "9 键", version: 1, builtin: true, role: "letters", rows: nineRows },

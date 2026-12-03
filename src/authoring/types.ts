@@ -60,6 +60,18 @@ export type ActionRef =
   | { kind: "preset"; value: string }
   | { kind: "text"; value: string };
 
+/**
+ * One long-press gesture, two mutually exclusive Trime representations.
+ * `action` compiles to `long_click`; `popup` compiles to `popup`. Popup
+ * candidates are plain ActionRefs: Trime resolves each string through the same
+ * `preset_keys` / keycode resolver as `click`, so no popup-specific type is
+ * needed. Trime lets popup win when both are present, so the authoring model
+ * never stores both.
+ */
+export type LongPress =
+  | { mode: "action"; action: ActionRef }
+  | { mode: "popup"; items: ActionRef[] };
+
 export type KeySlot = {
   /**
    * `placeholder` reserves horizontal space only: Trime creates no Key for it,
@@ -75,13 +87,13 @@ export type KeySlot = {
   width: number;
   height?: number;
   click?: ActionRef;
-  long_click?: ActionRef;
+  /** Long press: either a single action or a popup list, never both. */
+  long_press?: LongPress;
   double_click?: ActionRef;
   swipe_up?: ActionRef;
   swipe_down?: ActionRef;
   swipe_left?: ActionRef;
   swipe_right?: ActionRef;
-  popup?: string[];
   key_back_color?: string;
   key_text_color?: string;
   key_symbol_color?: string;
@@ -109,6 +121,8 @@ export type LayoutPreset = {
   builtin: boolean;
   /** Content hint used by pickers and labels. Main/default is a project pointer, not a role. */
   role?: LayoutRole;
+  /** Optional preset attribution, shown in pickers and kept when materialized. */
+  author?: string;
   /**
    * Catalog preset this page was created from. Provenance only: `id` is the
    * stable page identity used by device bindings and Page actions.
@@ -275,7 +289,7 @@ export type ChromePatch = {
  */
 export type ProjectBundle = {
   format: "trime-theme-bundle";
-  schemaVersion: 4;
+  schemaVersion: 6;
   id: string;
   /** Storage-only timestamp. Stripped from exported bundles. */
   updatedAt?: number;

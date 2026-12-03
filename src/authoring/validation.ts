@@ -1,5 +1,5 @@
 import type { ProjectBundle } from "./types";
-import { groupLayouts, isPlaceholder, libraries } from "./utils";
+import { groupLayouts, isPlaceholder, keyActions, libraries } from "./utils";
 
 export type IssueArea = "theme" | "layouts" | "interface" | "devices" | "export";
 
@@ -91,16 +91,22 @@ export function validateProject(project: ProjectBundle): Issue[] {
       }
       row.keys.forEach((key, keyIndex) => {
         if (isPlaceholder(key)) return;
-        for (const behavior of ["click", "long_click", "double_click", "swipe_up", "swipe_down", "swipe_left", "swipe_right"] as const) {
-          const action = key[behavior];
-          if (action?.kind === "macro" && !macroIds.has(action.id)) {
-            issues.push({ level: "error", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的 ${behavior} 引用了不存在的宏：${action.id}` });
+        for (const action of keyActions(key)) {
+          if (action.kind === "macro" && !macroIds.has(action.id)) {
+            issues.push({ level: "error", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的行为引用了不存在的宏：${action.id}` });
           }
-          if (action?.kind === "page" && !pageTargets.has(action.id)) {
-            issues.push({ level: "error", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的 ${behavior} 引用了不存在的页面：${action.id}` });
+          if (action.kind === "page" && !pageTargets.has(action.id)) {
+            issues.push({ level: "error", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的行为引用了不存在的页面：${action.id}` });
           }
-          if (action?.kind === "preset" && !knownPresets.has(action.value)) {
-            issues.push({ level: "error", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的 ${behavior} 引用了不存在的 preset_key：${action.value}` });
+          if (action.kind === "preset" && !knownPresets.has(action.value)) {
+            issues.push({ level: "error", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的行为引用了不存在的 preset_key：${action.value}` });
+          }
+        }
+        if (key.long_press?.mode === "popup") {
+          if (key.long_press.items.length === 0) {
+            issues.push({ level: "warning", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的长按 popup 没有候选项` });
+          } else if (key.long_press.items.some((item) => (item.kind === "text" || item.kind === "char") && item.value.length === 0)) {
+            issues.push({ level: "warning", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的长按 popup 有空的 Character/Text 候选` });
           }
         }
         if (!key.click && !(key.label === undefined && key.style === "off")) {

@@ -69,6 +69,16 @@ export function KeyboardPreview({
 
   const popupKey = popup ? layout.rows[popup.row]?.keys[popup.key] : undefined;
   const popupRow = popup ? layout.rows[popup.row] : undefined;
+  const popupEntries = popupKey?.long_press?.mode === "popup"
+    ? popupKey.long_press.items.map((item, index) => {
+      const label = actionLabel(item, libs);
+      return {
+        key: String(index),
+        label,
+        message: item.kind === "macro" ? `popup runs: ${label}` : `popup commits: ${label}`,
+      };
+    })
+    : [];
 
   return (
     <div className="mx-auto w-full" style={{ maxWidth: fit === "device" && orientation === "portrait" ? 360 : undefined }}>
@@ -136,6 +146,10 @@ export function KeyboardPreview({
                   actionText={actionLabel(key.click, libs)}
                   onSelect={() => onSelect?.({ row: rowIndex, key: keyIndex })}
                   onPopup={() => onPopup?.({ row: rowIndex, key: keyIndex })}
+                  onLongPress={() => {
+                    if (key.long_press?.mode === "popup") onPopup?.({ row: rowIndex, key: keyIndex });
+                    else if (key.long_press?.mode === "action") onMessage?.(`long click commits: ${actionLabel(key.long_press.action, libs)}`);
+                  }}
                   onDragStart={() => setDrag({ row: rowIndex, key: keyIndex })}
                   onDragEnd={resetDrag}
                   onDragOver={(event) => {
@@ -156,7 +170,7 @@ export function KeyboardPreview({
             );
           })}
 
-          {popup && popupRow && popupKey?.popup?.length ? (() => {
+          {popup && popupRow && popupEntries.length > 0 ? (() => {
             let top = 4;
             for (let index = 0; index < popup.row; index += 1) top += rowHeight(layout.rows[index]) + 2;
             top += rowHeight(popupRow, popupKey) + 2;
@@ -168,15 +182,15 @@ export function KeyboardPreview({
             return (
               <div className="pointer-events-none absolute z-20" style={{ left: `${left}%`, top, transform: "translateX(-50%)" }}>
                 <div className="pointer-events-auto flex gap-1 rounded-lg border p-1 shadow-overlay" style={{ background: colors.surfaceAlt, borderColor: colors.border }}>
-                  {popupKey.popup.map((item) => (
+                  {popupEntries.map((entry) => (
                     <button
-                      key={item}
+                      key={entry.key}
                       type="button"
                       className="flex items-center justify-center rounded border"
                       style={{ minWidth: popupWidth, height: popupHeight, fontSize: Math.min(popupTextSize, 24), background: colors.surface, color: colors.text, borderColor: colors.border }}
-                      onClick={() => { onMessage?.(`popup commits: ${item}`); onClosePopup?.(); }}
+                      onClick={() => { onMessage?.(entry.message); onClosePopup?.(); }}
                     >
-                      {item}
+                      {entry.label}
                     </button>
                   ))}
                 </div>
@@ -191,7 +205,7 @@ export function KeyboardPreview({
 
 function PreviewKey({
   slot, widthPercent, height, colors, interactive, selected, dragging, dropBefore, actionText,
-  onSelect, onPopup, onDragStart, onDragEnd, onDragOver, onDrop,
+  onSelect, onPopup, onLongPress, onDragStart, onDragEnd, onDragOver, onDrop,
 }: {
   slot: KeySlot;
   widthPercent: number;
@@ -204,6 +218,7 @@ function PreviewKey({
   actionText: string;
   onSelect: () => void;
   onPopup: () => void;
+  onLongPress: () => void;
   onDragStart: () => void;
   onDragEnd: () => void;
   onDragOver: (event: React.DragEvent<HTMLButtonElement>) => void;
@@ -226,7 +241,7 @@ function PreviewKey({
     fired.current = false;
     timer.current = window.setTimeout(() => {
       fired.current = true;
-      if (slot.popup?.length) onPopup();
+      onLongPress();
     }, 450);
   };
   const stop = () => {
@@ -253,7 +268,7 @@ function PreviewKey({
       onPointerUp={interactive ? stop : undefined}
       onPointerLeave={interactive ? stop : undefined}
       onClick={interactive ? () => { if (!fired.current) onSelect(); fired.current = false; } : undefined}
-      onDoubleClick={interactive ? () => (slot.popup?.length ? onPopup() : onSelect()) : undefined}
+      onDoubleClick={interactive ? () => (slot.long_press?.mode === "popup" ? onPopup() : onSelect()) : undefined}
       onDragStart={interactive ? (event) => {
         stop();
         event.dataTransfer.effectAllowed = "move";
@@ -271,8 +286,8 @@ function PreviewKey({
           <span className="block whitespace-normal break-words leading-tight">{slot.label ?? actionText}</span>
           {slot.label_symbol ? <span className="absolute left-1 top-0 text-4xs" style={{ color: colors.symbol }}>{slot.label_symbol}</span> : null}
           {slot.hint ? <span className="absolute inset-x-1 bottom-0 truncate text-4xs" style={{ color: colors.symbol }}>{slot.hint}</span> : null}
-          {slot.popup?.length ? <span className="absolute right-1 top-0 text-4xs opacity-70">▾</span> : null}
-          {slot.long_click ? <span className="absolute right-1 bottom-0 text-4xs opacity-60">↳</span> : null}
+          {slot.long_press?.mode === "popup" ? <span className="absolute right-1 top-0 text-4xs opacity-70">▾</span> : null}
+          {slot.long_press?.mode === "action" ? <span className="absolute right-1 bottom-0 text-4xs opacity-60">↳</span> : null}
         </>
       )}
     </button>

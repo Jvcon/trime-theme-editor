@@ -3,16 +3,36 @@ import { Select } from "@/components/ui/select";
 import { KEYCODES, COMMANDS, TOGGLES } from "../catalogs";
 import type { ActionRef, LayoutPreset, PresetLibraries } from "../types";
 
+const KIND_ORDER: ActionRef["kind"][] = ["char", "text", "key", "macro", "page", "toggle", "command", "preset"];
+
+const KIND_LABELS: Record<ActionRef["kind"], string> = {
+  char: "Character",
+  text: "Text / macro text",
+  key: "Keycode",
+  macro: "Macro preset",
+  page: "Page",
+  toggle: "Toggle",
+  command: "Command",
+  preset: "Preset key",
+};
+
 type Props = {
   action: ActionRef | undefined;
   libs: PresetLibraries;
   /** Project pages reachable from a Page action. Catalog presets are not targets. */
   pageTargets: LayoutPreset[];
   onChange: (action: ActionRef | undefined) => void;
+  /** Restrict the type list. Defaults to every action kind. */
+  allowedKinds?: ActionRef["kind"][];
+  /** Whether the "None" option is shown. Defaults to true. */
+  allowNone?: boolean;
 };
 
-export function ActionField({ action, libs, pageTargets, onChange }: Props) {
+export function ActionField({ action, libs, pageTargets, onChange, allowedKinds, allowNone = true }: Props) {
   const kind = action?.kind ?? "none";
+  const allowed = allowedKinds ?? KIND_ORDER;
+  const kinds = action && !allowed.includes(action.kind) ? [...allowed, action.kind] : allowed;
+  const orderedKinds = KIND_ORDER.filter((item) => kinds.includes(item));
 
   const setKind = (next: string) => {
     if (next === "none") return onChange(undefined);
@@ -27,15 +47,9 @@ export function ActionField({ action, libs, pageTargets, onChange }: Props) {
   return (
     <div className="space-y-1">
       <Select className="h-control-sm" value={kind} onChange={(event) => setKind(event.target.value)}>
-        <option value="none">None</option>
-        <option value="char">Character</option>
-        <option value="text">Text / macro text</option>
-        <option value="key">Keycode</option>
-        <option value="macro">Macro preset</option>
-        <option value="page">Page</option>
-        <option value="toggle">Toggle</option>
-        <option value="command">Command</option>
-        <option value="preset">Preset key</option>
+        {allowNone ? <option value="none">None</option> : null}
+        {!allowNone && !action ? <option value="none" disabled>Select type…</option> : null}
+        {orderedKinds.map((item) => <option key={item} value={item}>{KIND_LABELS[item]}</option>)}
       </Select>
 
       {action?.kind === "key" ? (

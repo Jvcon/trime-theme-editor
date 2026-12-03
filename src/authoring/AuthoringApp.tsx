@@ -419,8 +419,8 @@ export function AuthoringApp({ open = true, onClose }: Props) {
     try {
       const parsed = JSON.parse(await file.text()) as ProjectBundle;
       const schemaVersion = (parsed as unknown as { schemaVersion?: number }).schemaVersion;
-      if (parsed.format !== "trime-theme-bundle" || ![2, 3, 4].includes(schemaVersion ?? 0) || !parsed.meta || !parsed.theme) {
-        throw new Error("不是 trime-theme-bundle v2/v3/v4");
+      if (parsed.format !== "trime-theme-bundle" || ![2, 3, 4, 5, 6].includes(schemaVersion ?? 0) || !parsed.meta || !parsed.theme) {
+        throw new Error("不是 trime-theme-bundle v2/v3/v4/v5/v6");
       }
       const next = normalizeBundle(parsed);
       adoptProject(next, false);

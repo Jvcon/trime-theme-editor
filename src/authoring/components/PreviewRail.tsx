@@ -48,7 +48,7 @@ export function PreviewRail({
     <aside className={`hidden ${widthClass} shrink-0 flex-col border-l border-border bg-card/20 lg:flex`}>
       <div className="flex items-center gap-stack border-b border-border px-3 py-2">
         <span className="text-xs font-semibold">{interactive ? "键盘编辑" : "预览"}</span>
-        <span className="text-3xs text-muted-foreground">{interactive ? "点击选键 · 拖拽移动 · 长按 popup" : "跟随当前步骤"}</span>
+        <span className="text-3xs text-muted-foreground">{interactive ? "点击选键 · 拖拽移动 · 长按动作/popup" : "跟随当前步骤"}</span>
         <button type="button" className="ml-auto text-muted-foreground transition-colors hover:text-foreground" aria-label="收起预览" title="收起预览" onClick={onCollapse}>
           {interactive ? null : <ChevronRight className="size-4" />}
         </button>

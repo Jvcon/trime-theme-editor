@@ -307,22 +307,37 @@ function compileKey(
   macroKeyOf: (id: string) => string,
 ) {
   if (isPlaceholder(slot)) {
-    return { ...(slot.passthrough ?? {}), width: Number(width.toFixed(3)) };
+    const gap = { ...(slot.passthrough ?? {}) };
+    delete gap.long_click;
+    delete gap.popup;
+    return { ...gap, width: Number(width.toFixed(3)) };
   }
   const key: Record<string, unknown> = { ...(slot.passthrough ?? {}) };
+  // Trime fires popup when both are present. The authoring model stores only
+  // one, and these deletes keep even malformed passthrough from emitting both.
+  delete key.long_click;
+  delete key.popup;
   if (slot.click) {
     const token = actionToken(slot.click, macroKeyOf);
     if (token !== undefined && token !== "") key.click = token;
     else if (slot.click.kind === "text") key.click = slot.click.value;
   }
-  for (const behavior of ["long_click", "double_click", "swipe_up", "swipe_down", "swipe_left", "swipe_right"] as const) {
+  for (const behavior of ["double_click", "swipe_up", "swipe_down", "swipe_left", "swipe_right"] as const) {
     const token = actionToken(slot[behavior], macroKeyOf);
     if (token) key[behavior] = token;
+  }
+  if (slot.long_press?.mode === "popup") {
+    const items = slot.long_press.items
+      .map((item) => actionToken(item, macroKeyOf))
+      .filter((value): value is string => Boolean(value));
+    if (items.length > 0) key.popup = items;
+  } else if (slot.long_press?.mode === "action") {
+    const token = actionToken(slot.long_press.action, macroKeyOf);
+    if (token) key.long_click = token;
   }
   if (slot.label !== undefined) key.label = slot.label;
   if (slot.label_symbol !== undefined) key.label_symbol = slot.label_symbol;
   if (slot.hint !== undefined) key.hint = slot.hint;
-  if (slot.popup?.length) key.popup = slot.popup;
   key.width = Number(width.toFixed(3));
   if (slot.height) key.height = slot.height;
   if (first && rowHeight) key.height = rowHeight;
@@ -394,7 +409,7 @@ export function stringifyTrime(value: unknown): string {
 }
 
 /**
- * Compiles a v4 bundle into one trime.yaml for a device profile. The bundle
+ * Compiles a v6 bundle into one trime.yaml for a device profile. The bundle
  * is the only source of presets: there is no fallback to built-in libraries
  * here. All layouts in the bundle are compiled so device overrides and schema
  * aliases can reference them.
@@ -545,7 +560,7 @@ function embeddedPreset<T extends { id: string }>(items: T[], id: string): T {
 function baseBundle(): ProjectBundle {
   return {
     format: "trime-theme-bundle",
-    schemaVersion: 4,
+    schemaVersion: 6,
     id: "default",
     meta: { name: "My Trime Theme", author: "trime-theme-editor", description: "", configVersion: "3.0" },
     devices: [{ id: "phone", kind: "phone", orientation: "portrait" }],

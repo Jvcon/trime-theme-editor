@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import YAML from "yaml";
 import { compileBundle } from "../src/authoring/compiler";
 import { importTrimeYaml } from "../src/authoring/importer";
 
@@ -31,7 +32,7 @@ describe("importTrimeYaml", () => {
   it("returns a v4 bundle with embedded presets", () => {
     const { project } = importTrimeYaml(SOURCE, "trime.yaml");
     expect(project.format).toBe("trime-theme-bundle");
-    expect(project.schemaVersion).toBe(4);
+    expect(project.schemaVersion).toBe(6);
     expect(project.theme.light.id).toContain("imported-card");
     expect(project.theme.dark.id).toContain("imported-card");
     expect(project.theme.light.builtin).toBe(false);
@@ -74,5 +75,52 @@ preset_keyboards:
     const layout = project.layouts.find((item) => item.id === project.defaultLayoutId);
     const slots = layout?.rows.flatMap((row) => row.keys) ?? [];
     expect(slots[1]).toEqual({ kind: "placeholder", width: 50 });
+  });
+
+  it("merges long_click and popup into one long_press, keeping popup", () => {
+    const source = `
+name: Long press Theme
+preset_keyboards:
+  default:
+    keys:
+      - { click: a, width: 100, label: A, long_click: b, popup: [x, y] }
+`;
+    const { project, warnings } = importTrimeYaml(source, "long-press.yaml");
+    const key = project.layouts[0]?.rows[0]?.keys[0];
+    expect(key?.long_press).toEqual({
+      mode: "popup",
+      items: [{ kind: "char", value: "x" }, { kind: "char", value: "y" }],
+    });
+    expect(key).not.toHaveProperty("long_click");
+    expect(key).not.toHaveProperty("popup");
+    expect(warnings.some((message) => message.includes("long_click 已丢弃"))).toBe(true);
+  });
+
+  it("maps popup macro and keycode tokens to actions and keeps plain text", () => {
+    const source = `
+name: Popup Macro Theme
+preset_keys:
+  my_macro:
+    text: abc
+preset_keyboards:
+  default:
+    keys:
+      - { click: a, width: 100, popup: [my_macro, BackSpace, 你好] }
+`;
+    const { project } = importTrimeYaml(source, "popup-macro.yaml");
+    const key = project.layouts[0]?.rows[0]?.keys[0];
+    expect(key?.long_press).toEqual({
+      mode: "popup",
+      items: [
+        { kind: "macro", id: "my_macro" },
+        { kind: "key", value: "BackSpace" },
+        { kind: "char", value: "你好" },
+      ],
+    });
+    const yaml = YAML.parse(compileBundle(project)) as {
+      preset_keyboards: Record<string, { keys: Array<Record<string, unknown>> }>;
+    };
+    const compiled = yaml.preset_keyboards[project.defaultLayoutId!].keys[0];
+    expect(compiled.popup).toEqual(["my_macro", "BackSpace", "你好"]);
   });
 });
