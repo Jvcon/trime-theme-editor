@@ -81,10 +81,17 @@ export const TOGGLES: Array<{ value: string; label: string }> = [
   { value: "emoji", label: "Emoji mode" },
 ];
 
-export const COMMANDS: Array<{ value: string; label: string; option?: string }> = [
-  { value: "liquid_keyboard", label: "Liquid keyboard" },
-  { value: "clipboard", label: "Clipboard", option: "clipboard" },
-  { value: "theme", label: "Theme switcher" },
-  { value: "schema", label: "Schema switcher" },
-  { value: "ime_options", label: "IME options" },
+export type CommandCatalogItem = {
+  label: string;
+  token: string;
+  command: string;
+  option?: string;
+};
+
+export const COMMANDS: CommandCatalogItem[] = [
+  { label: "Liquid keyboard", token: "command_liquid_keyboard", command: "liquid_keyboard" },
+  { label: "Clipboard", token: "liquid_keyboard_clipboard", command: "liquid_keyboard", option: "clipboard" },
+  { label: "Theme switcher", token: "command_theme", command: "theme" },
+  { label: "Schema switcher", token: "command_schema", command: "schema" },
+  { label: "IME options", token: "command_ime_options", command: "ime_options" },
 ];

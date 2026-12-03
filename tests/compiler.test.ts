@@ -34,7 +34,7 @@ describe("compileBundle", () => {
       height: 52,
       keys: [
         { kind: "placeholder", width: 6.789 },
-        { style: "default", width: 93.211, click: { kind: "char", value: "a" }, label: "A" },
+        { style: "default", width: 93.211, click: { kind: "text", value: "a" }, label: "A" },
       ],
     };
     const yaml = YAML.parse(compileBundle(bundle)) as {
@@ -50,8 +50,8 @@ describe("compileBundle", () => {
     layout.rows = [{
       height: 52,
       keys: [
-        { style: "default", width: 10, click: { kind: "char", value: "a" }, label: "A" },
-        { style: "default", width: 10, click: { kind: "char", value: "b" }, label: "B" },
+        { style: "default", width: 10, click: { kind: "text", value: "a" }, label: "A" },
+        { style: "default", width: 10, click: { kind: "text", value: "b" }, label: "B" },
       ],
     }];
     const yaml = YAML.parse(compileBundle(bundle)) as {
@@ -68,7 +68,7 @@ describe("compileBundle", () => {
       keys: "abcdefg".split("").map((value) => ({
         style: "default",
         width: 10,
-        click: { kind: "char" as const, value },
+        click: { kind: "text" as const, value },
         label: value.toUpperCase(),
       })),
     }];
@@ -96,7 +96,7 @@ describe("compileBundle", () => {
       keys: "abcdefg".split("").map((value) => ({
         style: "default",
         width: 10,
-        click: { kind: "char" as const, value },
+        click: { kind: "text" as const, value },
         label: value.toUpperCase(),
       })),
     }];
@@ -109,6 +109,7 @@ describe("compileBundle", () => {
 
   it("normalizes legacy empty-click spacers into placeholders", () => {
     const bundle = templateBundle();
+    (bundle as unknown as { schemaVersion: number }).schemaVersion = 6;
     const layout = bundle.layouts[0];
     layout.rows[0].keys.push({ style: "off", width: 6.789, click: { kind: "text", value: "" } });
     const normalized = normalizeBundle(bundle);
@@ -207,7 +208,7 @@ describe("compileBundle", () => {
     delete legacy.layoutGroupIds;
     delete legacy.defaultLayoutId;
     const migrated = normalizeBundle(legacy as never);
-    expect(migrated.schemaVersion).toBe(6);
+    expect(migrated.schemaVersion).toBe(7);
     expect(migrated.defaultLayoutId).toBe("qwerty26");
     expect(migrated.layoutGroupIds).toEqual(["qwerty26", "number", "symbols"]);
     expect(migrated.devices[0]?.layoutId).toBe("qwerty26");
@@ -257,7 +258,7 @@ describe("compileBundle", () => {
 
   it("compiles an action-only long press without a popup field", () => {
     const bundle = templateBundle();
-    bundle.layouts[0].rows[0].keys[0].long_press = { mode: "action", action: { kind: "char", value: "x" } };
+    bundle.layouts[0].rows[0].keys[0].long_press = { mode: "action", action: { kind: "text", value: "x" } };
     const yaml = YAML.parse(compileBundle(bundle)) as {
       preset_keyboards: Record<string, { keys: Array<Record<string, unknown>> }>;
     };
@@ -275,7 +276,7 @@ describe("compileBundle", () => {
       mode: "popup",
       items: [
         { kind: "macro", id: "pair-quote" },
-        { kind: "key", value: "BackSpace" },
+        { kind: "token", value: "BackSpace", source: "keycode" },
         { kind: "text", value: "你好" },
       ],
     };

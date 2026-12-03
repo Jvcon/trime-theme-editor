@@ -1,3 +1,4 @@
+import { actionLabel as labelAction, inferTokenSource, isTokenSource, literalAction, macroAction, pageAction, tokenAction } from "./actionModel";
 import { BUILTIN_PRESETS, DEFAULT_LIQUID, DEFAULT_PREEDIT, DEFAULT_TOOLBAR, DEFAULT_WINDOW, KEY_STYLES } from "./presets";
 import { LAYOUT_RULES } from "./devicePresets";
 import type { ActionRef, ChromeConfig, ChromePatch, KeySlot, KeyStyle, LayoutPreset, LayoutRole, LayoutRow, LiquidConfig, LongPress, MacroPreset, PresetLibraries, ProjectBundle, ThemeCardPreset, ThemeSelection } from "./types";
@@ -37,33 +38,93 @@ export function defaultKeyStyles(): Record<string, KeyStyle> {
 
 /**
  * Trime does not create a Key for a slot without a click token, so the slot is
- * a pure layout gap. Legacy bundles modelled it as an empty text click +
- * off style; both forms resolve to a placeholder here.
+ * a pure layout gap. Legacy bundles modelled it as an empty text click + off
+ * style; normalizeKeySlot migrates those to this explicit kind.
  */
 export function isPlaceholder(slot: KeySlot): boolean {
-  return slot.kind === "placeholder"
-    || (slot.click?.kind === "text" && slot.click.value === "");
+  return slot.kind === "placeholder";
+}
+
+/** Legacy v2-v6 bundles used an empty char/text click for a spacer. */
+function hasLegacyEmptyClick(slot: KeySlot): boolean {
+  const click = slot.click as { kind?: string; value?: string } | undefined;
+  return (click?.kind === "text" || click?.kind === "char") && click.value === "";
 }
 
 type LegacyLongPress = {
-  long_click?: ActionRef;
+  long_click?: unknown;
   popup?: unknown;
 };
 
-const ACTION_KINDS = new Set<ActionRef["kind"]>([
-  "char", "key", "macro", "page", "toggle", "command", "preset", "text",
+const LEGACY_ACTION_KINDS = new Set([
+  "char", "text", "key", "macro", "page", "toggle", "command", "preset",
 ]);
 
+type LegacyAction = {
+  kind?: unknown;
+  value?: unknown;
+  id?: unknown;
+  option?: unknown;
+  source?: unknown;
+  action?: unknown;
+};
+
+function textValue(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * v6 had eight action kinds. v7 keeps four: text, token, macro, page.
+ * The migration is idempotent and is the only place old kinds are understood.
+ */
+export function migrateAction(raw: unknown): ActionRef | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const action = raw as LegacyAction;
+  const kind = action.kind;
+  if (typeof kind !== "string") return undefined;
+  const value = textValue(action.value);
+  const id = textValue(action.id);
+  const option = typeof action.option === "string" ? action.option : undefined;
+  switch (kind) {
+    case "text":
+    case "char":
+      return literalAction(value);
+    case "key":
+      return tokenAction(value, "keycode");
+    case "preset":
+      return tokenAction(value, "preset");
+    case "toggle":
+      return tokenAction(value.startsWith("toggle_") ? value : `toggle_${value}`, "toggle");
+    case "command":
+      return tokenAction(value.startsWith("command_") ? value : `command_${value}`, "command", option);
+    case "macro":
+      return macroAction(id);
+    case "page":
+      return pageAction(id);
+    case "token": {
+      const source = isTokenSource(action.source) ? action.source : inferTokenSource(value);
+      return tokenAction(value, source, option);
+    }
+    default:
+      return undefined;
+  }
+}
+
+function migrateActionOrFallback(raw: unknown): ActionRef | undefined {
+  if (typeof raw === "string") return raw ? literalAction(raw) : undefined;
+  return migrateAction(raw);
+}
+
 function normalizePopupItem(value: unknown): ActionRef | undefined {
-  if (typeof value === "string") return value ? { kind: "text", value } : undefined;
+  if (typeof value === "string") return value ? literalAction(value) : undefined;
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const item = value as { kind?: unknown; action?: unknown };
   // Compatibility with the short-lived v6 shape that wrapped an action.
   if (item.kind === "action" && item.action && typeof item.action === "object") {
-    return item.action as ActionRef;
+    return migrateAction(item.action);
   }
-  if (typeof item.kind === "string" && ACTION_KINDS.has(item.kind as ActionRef["kind"])) {
-    return value as ActionRef;
+  if (typeof item.kind === "string" && (item.kind === "token" || item.kind === "macro" || item.kind === "page" || item.kind === "text" || LEGACY_ACTION_KINDS.has(item.kind))) {
+    return migrateAction(value);
   }
   return undefined;
 }
@@ -89,18 +150,23 @@ function normalizeLongPress(slot: KeySlot): LongPress | undefined {
     const normalized = popupItems(slot.long_press.items);
     if (normalized.length > 0) return { mode: "popup", items: normalized };
   }
-  if (slot.long_press?.mode === "action") return { mode: "action", action: slot.long_press.action };
-  if (legacy.long_click) return { mode: "action", action: legacy.long_click };
-  return undefined;
+  const action = migrateActionOrFallback(legacy.long_click)
+    ?? (slot.long_press?.mode === "action" ? migrateAction(slot.long_press.action) : undefined);
+  return action ? { mode: "action", action } : undefined;
 }
 
 /** Collapses legacy spacers, migrates long-press fields, and drops key-only fields from placeholders. */
-export function normalizeKeySlot(slot: KeySlot): KeySlot {
-  if (!isPlaceholder(slot)) {
+export function normalizeKeySlot(slot: KeySlot, legacySpacer = false): KeySlot {
+  if (!isPlaceholder(slot) && !(legacySpacer && hasLegacyEmptyClick(slot))) {
     const longPress = normalizeLongPress(slot);
     const { kind, long_press: _longPress, ...rest } = slot as KeySlot & LegacyLongPress;
     delete rest.long_click;
     delete rest.popup;
+    for (const behavior of ["click", "double_click", "swipe_up", "swipe_down", "swipe_left", "swipe_right"] as const) {
+      const action = migrateActionOrFallback(rest[behavior]);
+      if (action) rest[behavior] = action;
+      else delete rest[behavior];
+    }
     return longPress ? { ...rest, long_press: longPress } : rest;
   }
   return {
@@ -230,7 +296,7 @@ export function reflowLayoutRows(layout: LayoutPreset, target = 100): void {
     fitRowWidths(current);
     rows.push(current);
   }
-  if (rows.length === 0) rows.push({ height, keys: [{ style: "default", width: 10, click: { kind: "char", value: "a" }, label: "A" }] });
+  if (rows.length === 0) rows.push({ height, keys: [{ style: "default", width: 10, click: literalAction("a"), label: "A" }] });
   layout.rows = rows;
 }
 
@@ -696,16 +762,17 @@ function migrateLegacyLayoutIds(bundle: ProjectBundle): void {
 }
 
 /**
- * Normalizes a v2-v6 bundle and returns it. v2 cards held a light/dark pair;
+ * Normalizes a v2-v7 bundle and returns it. v2 cards held a light/dark pair;
  * v3 split them into single-scheme cards; v4 replaces mainLayoutId/pageIds
  * with an ordered layout group and an optional default; v5 merges long_click
  * + popup into one long_press value, with popup winning; v6 stores popup
- * candidates as plain ActionRefs.
+ * candidates as plain ActionRefs; v7 collapses the eight action kinds into
+ * text / token / macro / page.
  */
 export function normalizeBundle(input: ProjectBundle): ProjectBundle {
   const bundle = structuredClone(input);
   bundle.format = "trime-theme-bundle";
-  bundle.schemaVersion = 6;
+  bundle.schemaVersion = 7;
   bundle.id = bundle.id || "trime-theme";
   bundle.meta = {
     ...bundle.meta,
@@ -737,9 +804,10 @@ export function normalizeBundle(input: ProjectBundle): ProjectBundle {
   }
   bundle.macros = Array.isArray(bundle.macros) ? bundle.macros : [];
   bundle.layouts = Array.isArray(bundle.layouts) ? bundle.layouts : [];
+  const legacySpacer = (input.schemaVersion ?? 0) < 7;
   for (const layout of bundle.layouts) {
     for (const row of Array.isArray(layout.rows) ? layout.rows : []) {
-      row.keys = (Array.isArray(row.keys) ? row.keys : []).map(normalizeKeySlot);
+      row.keys = (Array.isArray(row.keys) ? row.keys : []).map((slot) => normalizeKeySlot(slot, legacySpacer));
     }
     layout.role = normalizeLayoutRole(layout as LayoutPreset & { pageRole?: unknown });
     delete (layout as LayoutPreset & { pageRole?: unknown }).pageRole;
@@ -827,19 +895,7 @@ export function portableBundle(bundle: ProjectBundle): ProjectBundle {
 }
 
 export function actionLabel(action: ActionRef | undefined, libs?: PresetLibraries): string {
-  if (!action) return "—";
-  switch (action.kind) {
-    case "char": return action.value || "∅";
-    case "text": return action.value || "∅";
-    case "key": return action.value;
-    case "macro": return libs?.macros.find((item) => item.id === action.id)?.name ?? action.id;
-    case "page": return action.id === "main"
-      ? "默认布局（按设备解析）"
-      : libs?.layouts.find((item) => item.id === action.id)?.name ?? `Page ${action.id}`;
-    case "toggle": return `Toggle ${action.value}`;
-    case "command": return `Command ${action.value}`;
-    case "preset": return action.value;
-  }
+  return labelAction(action, libs);
 }
 
 export function tokenValue(card: ThemeCardPreset, token: string | undefined, state = "tokens"): string {
@@ -989,11 +1045,11 @@ export function newLayout(name: string, taken: Iterable<string> = []): LayoutPre
       {
         height: 52,
         keys: [
-          { style: "default", width: 10, click: { kind: "char", value: "q" }, label: "Q" },
-          { style: "default", width: 10, click: { kind: "char", value: "w" }, label: "W" },
-          { style: "default", width: 10, click: { kind: "char", value: "e" }, label: "E" },
-          { style: "default", width: 10, click: { kind: "char", value: "r" }, label: "R" },
-          { style: "default", width: 10, click: { kind: "char", value: "t" }, label: "T" },
+          { style: "default", width: 10, click: literalAction("q"), label: "Q" },
+          { style: "default", width: 10, click: literalAction("w"), label: "W" },
+          { style: "default", width: 10, click: literalAction("e"), label: "E" },
+          { style: "default", width: 10, click: literalAction("r"), label: "R" },
+          { style: "default", width: 10, click: literalAction("t"), label: "T" },
         ],
       },
     ],

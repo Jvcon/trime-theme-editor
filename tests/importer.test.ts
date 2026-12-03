@@ -32,7 +32,7 @@ describe("importTrimeYaml", () => {
   it("returns a v4 bundle with embedded presets", () => {
     const { project } = importTrimeYaml(SOURCE, "trime.yaml");
     expect(project.format).toBe("trime-theme-bundle");
-    expect(project.schemaVersion).toBe(6);
+    expect(project.schemaVersion).toBe(7);
     expect(project.theme.light.id).toContain("imported-card");
     expect(project.theme.dark.id).toContain("imported-card");
     expect(project.theme.light.builtin).toBe(false);
@@ -89,7 +89,7 @@ preset_keyboards:
     const key = project.layouts[0]?.rows[0]?.keys[0];
     expect(key?.long_press).toEqual({
       mode: "popup",
-      items: [{ kind: "char", value: "x" }, { kind: "char", value: "y" }],
+      items: [{ kind: "text", value: "x" }, { kind: "text", value: "y" }],
     });
     expect(key).not.toHaveProperty("long_click");
     expect(key).not.toHaveProperty("popup");
@@ -113,8 +113,8 @@ preset_keyboards:
       mode: "popup",
       items: [
         { kind: "macro", id: "my_macro" },
-        { kind: "key", value: "BackSpace" },
-        { kind: "char", value: "你好" },
+        { kind: "token", value: "BackSpace", source: "keycode" },
+        { kind: "text", value: "你好" },
       ],
     });
     const yaml = YAML.parse(compileBundle(project)) as {

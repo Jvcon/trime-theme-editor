@@ -1,3 +1,4 @@
+import { literalAction, macroAction, pageAction, tokenAction } from "./actionModel";
 import type { ActionRef, KeySlot, LayoutPreset, LayoutRow, LiquidConfig, MacroPreset, PresetLibraries, PreeditConfig, ThemeCardPreset, ToolbarConfig, WindowConfig } from "./types";
 
 export const KEY_STYLES = {
@@ -142,10 +143,10 @@ export const MACROS: MacroPreset[] = [
   { kind: "macro", id: "line-end", name: "Line end", version: 1, builtin: true, steps: [{ type: "key", value: "End" }] },
 ];
 
-const ch = (value: string): ActionRef => ({ kind: "char", value });
-const key = (value: string): ActionRef => ({ kind: "key", value });
-const macro = (id: string): ActionRef => ({ kind: "macro", id });
-const page = (id: string): ActionRef => ({ kind: "page", id });
+const ch = (value: string): ActionRef => literalAction(value);
+const key = (value: string): ActionRef => tokenAction(value, "keycode");
+const macro = (id: string): ActionRef => macroAction(id);
+const page = (id: string): ActionRef => pageAction(id);
 
 function k(click: ActionRef, style = "default", width = 10, extra: Partial<KeySlot> = {}): KeySlot {
   return { click, style, width, ...extra };
@@ -154,7 +155,7 @@ function k(click: ActionRef, style = "default", width = 10, extra: Partial<KeySl
 const longAction = (action: ActionRef): KeySlot["long_press"] => ({ mode: "action", action });
 const longPopup = (items: string[]): KeySlot["long_press"] => ({
   mode: "popup",
-  items: items.map((value) => ({ kind: "text", value })),
+  items: items.map((value) => literalAction(value)),
 });
 
 function spacer(width: number): KeySlot {

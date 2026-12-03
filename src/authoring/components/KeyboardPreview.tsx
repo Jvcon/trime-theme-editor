@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { isMacroAction } from "../actionModel";
 import type { KeySlot, LayoutPreset, Orientation, PresetLibraries, ProjectBundle, ProjectMetrics } from "../types";
 import { actionLabel, defaultChrome, isPlaceholder, keyStyleColors, rowPercentages, tokenValue } from "../utils";
 
@@ -75,7 +76,7 @@ export function KeyboardPreview({
       return {
         key: String(index),
         label,
-        message: item.kind === "macro" ? `popup runs: ${label}` : `popup commits: ${label}`,
+        message: isMacroAction(item) ? `popup runs: ${label}` : `popup commits: ${label}`,
       };
     })
     : [];

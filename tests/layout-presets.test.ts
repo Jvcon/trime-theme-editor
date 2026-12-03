@@ -28,31 +28,31 @@ describe("Jacques 26-key layout preset", () => {
     expect(bottom.keys.map((slot) => slot.label)).toEqual(["?123", ",", "中/英", "", "。", "↵"]);
     expect(bottom.keys.map((slot) => slot.width)).toEqual([11.765, 11.765, 11.765, 35.293, 11.765, 17.647]);
     expect(bottom.keys[0].click).toEqual({ kind: "page", id: "symbols" });
-    expect(bottom.keys[1].click).toEqual({ kind: "char", value: "，" });
+    expect(bottom.keys[1].click).toEqual({ kind: "text", value: "，" });
     expect(bottom.keys[1].long_press).toEqual({
       mode: "popup",
       items: ["，", "、", "；", "："].map((value) => ({ kind: "text", value })),
     });
-    expect(bottom.keys[4].click).toEqual({ kind: "char", value: "。" });
+    expect(bottom.keys[4].click).toEqual({ kind: "text", value: "。" });
     expect(bottom.keys[4].long_press).toEqual({
       mode: "popup",
       items: ["。", "！", "？", "…", "&", "……", "$", "——"].map((value) => ({ kind: "text", value })),
     });
-    expect(bottom.keys[5].click).toEqual({ kind: "key", value: "Return" });
+    expect(bottom.keys[5].click).toEqual({ kind: "token", value: "Return", source: "keycode" });
   });
 
   it("keeps the bracket macros from the letter rows", () => {
     const first = preset.rows[0].keys;
     const second = preset.rows[1].keys;
-    expect(first.find((slot) => slot.click?.kind === "char" && slot.click.value === "o")).toMatchObject({
+    expect(first.find((slot) => slot.click?.kind === "text" && slot.click.value === "o")).toMatchObject({
       label_symbol: "()",
       long_press: { mode: "action", action: { kind: "macro", id: "pair-paren" } },
     });
-    expect(second.find((slot) => slot.click?.kind === "char" && slot.click.value === "h")).toMatchObject({
+    expect(second.find((slot) => slot.click?.kind === "text" && slot.click.value === "h")).toMatchObject({
       label_symbol: "[]",
       long_press: { mode: "action", action: { kind: "macro", id: "pair-bracket" } },
     });
-    expect(second.find((slot) => slot.click?.kind === "char" && slot.click.value === "j")).toMatchObject({
+    expect(second.find((slot) => slot.click?.kind === "text" && slot.click.value === "j")).toMatchObject({
       label_symbol: "{}",
       long_press: { mode: "action", action: { kind: "macro", id: "pair-brace" } },
     });

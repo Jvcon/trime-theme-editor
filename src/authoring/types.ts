@@ -36,8 +36,7 @@ export type KeyStyle = {
 
 export type MacroStep =
   | { type: "text"; value: string }
-  | { type: "key"; value: string }
-  | { type: "action"; value: string };
+  | { type: "key"; value: string };
 
 export type MacroPreset = {
   kind: "macro";
@@ -50,15 +49,14 @@ export type MacroPreset = {
   token?: string;
 };
 
+/** Where a click token comes from. Advisory only: compilation uses `value` verbatim. */
+export type TokenSource = "keycode" | "preset" | "toggle" | "command";
+
 export type ActionRef =
-  | { kind: "char"; value: string }
-  | { kind: "key"; value: string }
+  | { kind: "text"; value: string }
+  | { kind: "token"; value: string; source?: TokenSource; option?: string }
   | { kind: "macro"; id: string }
-  | { kind: "page"; id: string }
-  | { kind: "toggle"; value: string }
-  | { kind: "command"; value: string; option?: string }
-  | { kind: "preset"; value: string }
-  | { kind: "text"; value: string };
+  | { kind: "page"; id: string };
 
 /**
  * One long-press gesture, two mutually exclusive Trime representations.
@@ -278,7 +276,7 @@ export type ChromePatch = {
 };
 
 /**
- * Version 4 project document. This is both the editor document and the
+ * Version 7 project document. This is both the editor document and the
  * exported bundle: it embeds the selected light/dark theme cards, layouts, and
  * macros that the project actually uses instead of referencing a built-in
  * library.
@@ -289,7 +287,7 @@ export type ChromePatch = {
  */
 export type ProjectBundle = {
   format: "trime-theme-bundle";
-  schemaVersion: 6;
+  schemaVersion: 7;
   id: string;
   /** Storage-only timestamp. Stripped from exported bundles. */
   updatedAt?: number;

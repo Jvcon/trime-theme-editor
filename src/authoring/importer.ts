@@ -1,6 +1,6 @@
 import YAML from "yaml";
+import { isKeycodeToken, literalAction, macroAction, pageAction, tokenAction } from "./actionModel";
 import { blankBundle } from "./compiler";
-import { KEYCODES } from "./catalogs";
 import { expandThemeDsl, ThemeDslError } from "./dsl";
 import { BUILTIN_PRESETS } from "./presets";
 import type { ActionRef, ChromePatch, KeySlot, LayoutPreset, LayoutRow, LiquidConfig, LiquidTab, LongPress, MacroPreset, MacroStep, PreeditConfig, ProjectBundle, ThemeCardPreset, ToolbarButton, ToolbarConfig, WindowConfig } from "./types";
@@ -62,7 +62,6 @@ function withPassthrough<T extends object>(value: T, passthrough: Dict): T & { p
   return Object.keys(passthrough).length > 0 ? { ...value, passthrough } : value;
 }
 
-const KEYCODE_SET = new Set(KEYCODES.flatMap((group) => group.items));
 const FALLBACK = {
   bg: "#202124", surface: "#2d2f31", surfaceAlt: "#3c4043", border: "#5f6368",
   text: "#e8eaed", textMuted: "#9aa0a6", primary: "#8ab4f8", onPrimary: "#202124",
@@ -235,18 +234,18 @@ type ImportContext = {
 function importAction(raw: unknown, ctx: ImportContext): ActionRef | undefined {
   const token = text(raw);
   if (!token) return undefined;
-  if (ctx.byToken.has(token)) return { kind: "macro", id: ctx.byToken.get(token)! };
-  if (ctx.rawTokens.has(token)) return { kind: "preset", value: token };
-  if (token === "Keyboard_default") return { kind: "page", id: "main" };
+  if (ctx.byToken.has(token)) return macroAction(ctx.byToken.get(token)!);
+  if (ctx.rawTokens.has(token)) return tokenAction(token, "preset");
+  if (token === "Keyboard_default") return pageAction("main");
   if (token.startsWith("Keyboard_")) {
     const original = token.slice("Keyboard_".length);
     const mapped = ctx.layoutIds.get(original) ?? original;
-    return { kind: "page", id: mapped };
+    return pageAction(mapped);
   }
-  if (token.startsWith("toggle_")) return { kind: "toggle", value: token.slice("toggle_".length) };
-  if (token.startsWith("command_")) return { kind: "command", value: token.slice("command_".length) };
-  if (KEYCODE_SET.has(token) || /^[A-Z][A-Za-z0-9_]+$/.test(token)) return { kind: "key", value: token };
-  return token.length <= 2 ? { kind: "char", value: token } : { kind: "text", value: token };
+  if (token.startsWith("toggle_")) return tokenAction(token, "toggle");
+  if (token.startsWith("command_")) return tokenAction(token, "command");
+  if (isKeycodeToken(token)) return tokenAction(token, "keycode");
+  return literalAction(token);
 }
 
 function convertKeyboard(
@@ -314,7 +313,7 @@ function convertKeyboard(
     used += width;
   }
   if (row.keys.length > 0) rows.push(row);
-  if (rows.length === 0) rows.push({ height: 52, keys: [{ style: "default", width: 100, click: { kind: "char", value: "a" }, label: "A" }] });
+  if (rows.length === 0) rows.push({ height: 52, keys: [{ style: "default", width: 100, click: literalAction("a"), label: "A" }] });
 
   const name = text(entry.name) || id;
   const role = /number|num|123|digit/i.test(id) ? "number" : /symbol|punct|emoji/i.test(id) ? "symbols" : "letters";

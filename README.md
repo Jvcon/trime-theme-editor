@@ -29,7 +29,7 @@
 - 顶部步进器显示每一步的完成依据（✓ / ⚠ / ✗ / 使用默认），位置与可选状态一目了然
 - 设备是必须步骤；新项目默认只有一台 Phone·竖屏，添加布局后即可继承默认布局或单独选择
 - 界面与宏标记为可选；跳过不影响导出
-- 项目抽屉：IndexedDB 保存 / 打开 / 删除、bundle v6 导入导出（兼容 v2/v3/v4/v5）、trime.yaml 导入、快照
+- 项目抽屉：IndexedDB 保存 / 打开 / 删除、bundle v7 导入导出（兼容 v2–v6）、trime.yaml 导入、快照
 - 设备步骤：`phone / fold / tablet`、`portrait / landscape`、`folded / unfolded`；
   选择布局（可继承默认布局），只保存尺寸差异；三档适配（继承 / 横屏推荐 / 精细）
 - Schema 绑定放在高级抽屉：`schema_id → keyset`，自动生成 alias keyboard
@@ -57,7 +57,7 @@
 - `整数化` / `Reflow` / `均分` / `取整`
 - 键宽按行自动归一化；导出可选精确小数（默认）或整数（合计 100）
 - `布局` / `键` 两个 Tab；键页包含属性、样式、行为（长按支持动作或 popup）
-- Keycode、字符集、宏、Page、Toggle、Command、Preset key 选择器
+- Text、Keycode、Preset key、Macro、Page、Toggle/Command 选择器
 - Popup 增删、排序、批量粘贴、anchored 预览
 - 右侧常驻预览跟随设备与朝向；布局步骤中它同时是键盘编辑画布，编辑变体时自动切到横屏
 
@@ -191,7 +191,8 @@ Cloudflare Dashboard 的 Worker 设置中配置 Custom Domain。
 ThemeCardPreset   单套色卡 token + 状态 + 可选 appearance/family
 LayoutPreset      行、键、行为引用、style type、long_press（动作或 popup 候选 ActionRef）、可选 landscapeId
 MacroPreset       text + keycode 序列
-ProjectBundle v6  meta + theme { light, dark } + customThemeCards
+ActionRef         text（字面量）/ token（Trime click token）/ macro（宏引用）/ page（页面引用）
+ProjectBundle v7  meta + theme { light, dark } + customThemeCards
                   + layoutGroupIds + defaultLayoutId + layouts + macros
                   + key styles + chrome + devices + schemaBindings
                   + fallbackColors + customPresetKeys + passthrough
@@ -201,7 +202,10 @@ ProjectBundle v6  meta + theme { light, dark } + customThemeCards
 `mainLayoutId + pageIds` 会在读取时迁移成 v4 的
 `layoutGroupIds + defaultLayoutId`；v4 的 `long_click` + `popup` 会在读取时
 合并成 v5 的 `long_press`，两者同时存在时保留 popup（与 Trime 行为一致）；
-v5 的 popup 字符串在读取时升级成 v6 的 ActionRef 候选，按 token 编译回 YAML。`variant` 只表示预览方向。编译时
+v5 的 popup 字符串在读取时升级成 v6 的 ActionRef 候选，按 token 编译回 YAML；v6 的
+`char/text/key/preset/toggle/command` 在读取时折叠成 v7 的
+`text/token/macro/page`，`toggle_`/`command_` 前缀只保留在 token 值里，command 的
+`option` 由编译器写入 `preset_keys`。`variant` 只表示预览方向。编译时
 `preset_color_schemes.light` 使用 `theme.light`，`.dark` 使用 `theme.dark`。
 项目保存实际使用的色卡、布局组和宏，以及用户创建的自定义色卡。
 设备通过 `device.layoutId` 关联布局；省略时继承 `defaultLayoutId`。
@@ -232,7 +236,7 @@ liquid_keyboard
 ## 存储与隐私
 
 - 项目草稿与快照存 IndexedDB
-- bundle v6 可导入/导出（兼容 v2/v3/v4/v5 导入），可直接入库、diff、复现
+- bundle v7 可导入/导出（兼容 v2–v6 导入），可直接入库、diff、复现
 - 快照包为独立 JSON，可跨浏览器迁移
 - 所有操作都在本地浏览器完成，不写盘、不上传
 
@@ -290,8 +294,8 @@ compile each device into a single `trime.yaml` plus a deterministic
 keeps unmodelled fields in `passthrough`, and reports mapped / passthrough /
 review / dropped entries. Generated output is validated against the pinned
 Trime v3.3.13 JSON Schema, and an existing `trime.yaml` can be uploaded for
-normalized drift comparison. Projects are stored as self-contained v6 bundles
+normalized drift comparison. Projects are stored as self-contained v7 bundles
 (selected schemes, custom theme cards, layout group, and the presets actually
-used) and can be exported/imported as JSON; v2/v3 bundles are migrated on import.
+used) and can be exported/imported as JSON; v2–v6 bundles are migrated on import.
 Everything runs in the browser; deploy as static assets on Cloudflare Workers
 with `npm run deploy`.

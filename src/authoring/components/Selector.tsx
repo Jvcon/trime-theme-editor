@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { literalAction, macroAction, pageAction, tokenAction, toggleToken, type ActionPickerTab } from "../actionModel";
 import { CHARACTER_SETS, COMMANDS, KEYCODES, TOGGLES } from "../catalogs";
 import type { ActionRef, LayoutPreset, PresetLibraries } from "../types";
 
@@ -16,21 +16,33 @@ export const BEHAVIORS = [
   ["swipe_right", "Swipe →"],
 ] as const;
 
-export type SelectorTab = "characters" | "keycodes" | "macros" | "pages" | "options";
+export type SelectorTab = ActionPickerTab;
 
-const ALL_TABS: SelectorTab[] = ["characters", "keycodes", "macros", "pages", "options"];
+const ALL_TABS: SelectorTab[] = ["characters", "keycodes", "presets", "macros", "pages", "options"];
+
+/** Explicit pair → macro mapping. Name matching made the same button change meaning between projects. */
+const PAIR_MACROS: Record<string, string> = {
+  "()": "pair-paren",
+  "[]": "pair-bracket",
+  "{}": "pair-brace",
+  "“”": "pair-quote",
+  "「」": "pair-corner",
+  "《》": "pair-angle",
+};
 
 type Props = {
   libs: PresetLibraries;
   /** Project pages reachable from a Page action. Catalog presets are never targets. */
   pageTargets: LayoutPreset[];
+  /** preset_keys tokens available in this project. */
+  presetTokens?: string[];
   targetBehavior: string;
   onAssign: (action: ActionRef) => void;
   /** Hide tabs that do not apply to the current target. Defaults to all tabs. */
   visibleTabs?: SelectorTab[];
 };
 
-export function Selector({ libs, pageTargets, targetBehavior, onAssign, visibleTabs }: Props) {
+export function Selector({ libs, pageTargets, presetTokens = [], targetBehavior, onAssign, visibleTabs }: Props) {
   const [tab, setTab] = useState<SelectorTab>("characters");
   const [setId, setSetId] = useState(CHARACTER_SETS[0].id);
   const [query, setQuery] = useState("");
@@ -63,6 +75,12 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign, visibleT
     );
   }, [libs.macros, query]);
 
+  const presets = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return presetTokens;
+    return presetTokens.filter((item) => item.toLowerCase().includes(needle));
+  }, [presetTokens, query]);
+
   return (
     <div className="rounded-xl border border-border bg-card p-gutter">
       <div className="mb-2 flex items-center gap-stack">
@@ -76,6 +94,7 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign, visibleT
           <TabsList>
             {tabs.includes("characters") ? <TabsTrigger value="characters">Characters</TabsTrigger> : null}
             {tabs.includes("keycodes") ? <TabsTrigger value="keycodes">Keycodes</TabsTrigger> : null}
+            {tabs.includes("presets") ? <TabsTrigger value="presets">Presets</TabsTrigger> : null}
             {tabs.includes("macros") ? <TabsTrigger value="macros">Macros</TabsTrigger> : null}
             {tabs.includes("pages") ? <TabsTrigger value="pages">布局</TabsTrigger> : null}
             {tabs.includes("options") ? <TabsTrigger value="options">Options</TabsTrigger> : null}
@@ -95,11 +114,10 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign, visibleT
             </div>
             <Grid items={characters} onPick={(value) => {
               if (setId === "pairs") {
-                const pair = libs.macros.find((item) => item.name === value);
-                if (pair) return onAssign({ kind: "macro", id: pair.id });
-                return onAssign({ kind: "text", value });
+                const pairId = PAIR_MACROS[value];
+                if (pairId) return onAssign(macroAction(pairId));
               }
-              onAssign(value.length <= 2 ? { kind: "char", value } : { kind: "text", value });
+              onAssign(literalAction(value));
             }} />
             {characters.length === 0 ? <p className="py-3 text-center text-2xs text-muted-foreground">没有匹配的字符</p> : null}
           </TabsContent> : null}
@@ -109,16 +127,27 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign, visibleT
               <div key={group.id}>
                 <div className="mb-1 text-3xs uppercase tracking-wider text-muted-foreground">{group.label}</div>
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(64px,1fr))] gap-1">
-                  {group.items.map((item) => <button key={item} type="button" className="rounded border border-border bg-muted/20 px-1 py-1 text-3xs hover:border-primary" onClick={() => onAssign({ kind: "key", value: item })}>{item}</button>)}
+                  {group.items.map((item) => <button key={item} type="button" className="rounded border border-border bg-muted/20 px-1 py-1 text-3xs hover:border-primary" onClick={() => onAssign(tokenAction(item, "keycode"))}>{item}</button>)}
                 </div>
               </div>
             ))}
           </TabsContent> : null}
 
+          {tabs.includes("presets") ? <TabsContent value="presets" className="mt-0 max-h-52 overflow-auto">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(110px,1fr))] gap-1">
+              {presets.map((item) => (
+                <button key={item} type="button" className="min-h-control whitespace-normal break-words rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign(tokenAction(item, "preset"))}>
+                  {item}
+                </button>
+              ))}
+              {presets.length === 0 ? <p className="col-span-full py-3 text-center text-2xs text-muted-foreground">项目里没有可选的 preset key。</p> : null}
+            </div>
+          </TabsContent> : null}
+
           {tabs.includes("macros") ? <TabsContent value="macros" className="mt-0 max-h-52 overflow-auto">
             <div className="grid grid-cols-[repeat(auto-fill,minmax(74px,1fr))] gap-1">
               {macros.map((item) => (
-                <button key={item.id} type="button" className="min-h-control whitespace-normal break-words rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign({ kind: "macro", id: item.id })}>
+                <button key={item.id} type="button" className="min-h-control whitespace-normal break-words rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign(macroAction(item.id))}>
                   {item.name}
                   <span className="block text-4xs text-muted-foreground">{item.builtin ? "builtin" : "custom"}</span>
                 </button>
@@ -129,12 +158,12 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign, visibleT
 
           {tabs.includes("pages") ? <TabsContent value="pages" className="mt-0 max-h-52 overflow-auto">
             <div className="grid grid-cols-[repeat(auto-fill,minmax(74px,1fr))] gap-1">
-              <button type="button" className="min-h-control whitespace-normal break-words rounded border border-primary/40 bg-primary/5 px-1 py-1 text-2xs" onClick={() => onAssign({ kind: "page", id: "main" })}>
+              <button type="button" className="min-h-control whitespace-normal break-words rounded border border-primary/40 bg-primary/5 px-1 py-1 text-2xs" onClick={() => onAssign(pageAction("main"))}>
                 默认布局
                 <span className="block text-4xs text-muted-foreground">按设备解析</span>
               </button>
               {pageTargets.map((item) => (
-                <button key={item.id} type="button" className="min-h-control whitespace-normal break-words rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign({ kind: "page", id: item.id })}>
+                <button key={item.id} type="button" className="min-h-control whitespace-normal break-words rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign(pageAction(item.id))}>
                   {item.name}
                   <span className="block text-4xs text-muted-foreground">{item.role ?? "letters"}</span>
                 </button>
@@ -146,13 +175,13 @@ export function Selector({ libs, pageTargets, targetBehavior, onAssign, visibleT
             <div>
               <div className="mb-1 text-3xs uppercase tracking-wider text-muted-foreground">Toggles</div>
               <div className="grid grid-cols-2 gap-1">
-                {TOGGLES.map((item) => <button key={item.value} type="button" className="rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign({ kind: "toggle", value: item.value })}>{item.label}</button>)}
+                {TOGGLES.map((item) => <button key={item.value} type="button" className="rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign(tokenAction(toggleToken(item.value), "toggle"))}>{item.label}</button>)}
               </div>
             </div>
             <div>
               <div className="mb-1 text-3xs uppercase tracking-wider text-muted-foreground">Commands</div>
               <div className="grid grid-cols-2 gap-1">
-                {COMMANDS.map((item) => <button key={item.value} type="button" className="rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign({ kind: "command", value: item.value, option: item.option })}>{item.label}</button>)}
+                {COMMANDS.map((item) => <button key={item.token} type="button" className="rounded border border-border bg-muted/20 px-1 py-1 text-2xs" onClick={() => onAssign(tokenAction(item.token, "command", item.option))}>{item.label}</button>)}
               </div>
             </div>
           </TabsContent> : null}

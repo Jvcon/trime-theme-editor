@@ -1,3 +1,4 @@
+import { buildTokenRegistry, commandDefinitionForToken, inferTokenSource } from "./actionModel";
 import type { ProjectBundle } from "./types";
 import { groupLayouts, isPlaceholder, keyActions, libraries } from "./utils";
 
@@ -23,14 +24,7 @@ export function validateProject(project: ProjectBundle): Issue[] {
   const pageTargets = new Set<string>([...layoutIds, "main"]);
   const libs = libraries(project);
   const sanitize = (value: string) => value.replace(/[^A-Za-z0-9_]/g, "_");
-  const knownPresets = new Set<string>([
-    "Keyboard_main", "Keyboard_default", "liquid_keyboard_exit", "space1", "Return1",
-    "liquid_keyboard_clipboard", ...Object.keys(project.customPresetKeys ?? {}),
-    ...project.macros.map((item) => `macro_${sanitize(item.id)}`),
-  ]);
-  for (const layout of project.layouts) knownPresets.add(`Keyboard_${sanitize(layout.id)}`);
-  knownPresets.add("Keyboard_main");
-  knownPresets.add("Keyboard_default");
+  const registry = buildTokenRegistry(project);
 
   const variantIds = new Set(
     project.layouts.map((item) => item.landscapeId).filter((value): value is string => Boolean(value)),
@@ -66,7 +60,7 @@ export function validateProject(project: ProjectBundle): Issue[] {
     if (!tab.id) issues.push({ level: "error", area: "interface", message: "liquid tab id 不能为空" });
     if (tabIds.has(tab.id)) issues.push({ level: "error", area: "interface", message: `liquid tab id 重复：${tab.id}` });
     tabIds.add(tab.id);
-    knownPresets.add(`liquid_keyboard_${sanitize(tab.id)}`);
+    registry.presets.add(`liquid_keyboard_${sanitize(tab.id)}`);
     if (tab.type === "SINGLE" && !tab.keys?.length) {
       issues.push({ level: "warning", area: "interface", message: `liquid tab ${tab.id} 是 SINGLE 但没有 keys` });
     }
@@ -76,7 +70,7 @@ export function validateProject(project: ProjectBundle): Issue[] {
   }
   const toolbarButtons = project.chrome ? [project.chrome.toolbar.primaryButton, ...project.chrome.toolbar.buttons] : [];
   for (const button of toolbarButtons) {
-    if (button.action.startsWith("liquid_keyboard_") && !knownPresets.has(button.action)) {
+    if (button.action.startsWith("liquid_keyboard_") && !registry.presets.has(button.action)) {
       issues.push({ level: "warning", area: "interface", message: `toolbar 引用了不存在的 liquid action：${button.action}` });
     }
   }
@@ -98,15 +92,21 @@ export function validateProject(project: ProjectBundle): Issue[] {
           if (action.kind === "page" && !pageTargets.has(action.id)) {
             issues.push({ level: "error", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的行为引用了不存在的页面：${action.id}` });
           }
-          if (action.kind === "preset" && !knownPresets.has(action.value)) {
-            issues.push({ level: "error", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的行为引用了不存在的 preset_key：${action.value}` });
+          if (action.kind === "token") {
+            const source = action.source ?? inferTokenSource(action.value);
+            if (source === "preset" && !registry.presets.has(action.value)) {
+              issues.push({ level: "error", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的行为引用了不存在的 preset_key：${action.value}` });
+            }
+            if (source === "command" && !commandDefinitionForToken(action.value, action.option)) {
+              issues.push({ level: "warning", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的 command token 没有可用定义：${action.value}` });
+            }
           }
         }
         if (key.long_press?.mode === "popup") {
           if (key.long_press.items.length === 0) {
             issues.push({ level: "warning", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的长按 popup 没有候选项` });
-          } else if (key.long_press.items.some((item) => (item.kind === "text" || item.kind === "char") && item.value.length === 0)) {
-            issues.push({ level: "warning", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的长按 popup 有空的 Character/Text 候选` });
+          } else if (key.long_press.items.some((item) => item.kind === "text" && item.value.length === 0)) {
+            issues.push({ level: "warning", area: "layouts", message: `${layout.name} 第 ${rowIndex + 1} 行第 ${keyIndex + 1} 键的长按 popup 有空的 Text 候选` });
           }
         }
         if (!key.click && !(key.label === undefined && key.style === "off")) {

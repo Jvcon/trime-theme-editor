@@ -66,9 +66,9 @@ describe("lossless import", () => {
 
     const defaultLayout = result.project.layouts.find((layout) => layout.id === "default");
     const firstKey = defaultLayout?.rows[0]?.keys[0];
-    expect(firstKey?.click?.kind).toBe("char");
+    expect(firstKey?.click?.kind).toBe("text");
     expect(firstKey?.long_press?.mode).toBe("action");
-    expect(firstKey?.long_press?.mode === "action" ? firstKey.long_press.action.kind : undefined).toBe("char");
+    expect(firstKey?.long_press?.mode === "action" ? firstKey.long_press.action.kind : undefined).toBe("text");
 
     const yaml = YAML.parse(compileBundle(result.project));
     expect(yaml.preset_keyboards.letter).toBeTruthy();

@@ -6,9 +6,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ACTION_KIND_ORDER, literalAction, tabsForKinds, type ActionKind } from "../actionModel";
 import { ActionField } from "../components/ActionField";
 import { KeyboardPreview, type DropPosition, type KeyPosition } from "../components/KeyboardPreview";
-import { BEHAVIORS, Selector, type SelectorTab } from "../components/Selector";
+import { BEHAVIORS, Selector } from "../components/Selector";
 import { LAYOUT_RULES } from "../devicePresets";
 import { devicesUsingLayout, impactLabel } from "../impact";
 import type { ActionRef, KeySlot, LayoutPreset, Orientation, PresetLibraries, ProjectBundle } from "../types";
@@ -51,20 +52,8 @@ const targetOf = (slot: KeySlot | undefined, behavior: Behavior): ActionRef | un
   return slot[behavior];
 };
 
-/** Which quick-picker tabs make sense for the current action type. */
-function tabsForAction(action: ActionRef | undefined): SelectorTab[] {
-  if (!action) return [];
-  switch (action.kind) {
-    case "char":
-    case "text": return ["characters"];
-    case "key": return ["keycodes"];
-    case "macro": return ["macros"];
-    case "page": return ["pages"];
-    case "toggle":
-    case "command": return ["options"];
-    case "preset": return [];
-  }
-}
+/** Long-press popup candidates resolve through the same Trime token space as clicks. */
+const POPUP_KINDS: ActionKind[] = ACTION_KIND_ORDER;
 
 /** Theme cards store CSS hex; Trime writes colours as 0xAARRGGBB. */
 function toTrimeColor(value: string): string {
@@ -230,7 +219,8 @@ export function LayoutsPanel({
 
   const selectedPopupItems: ActionRef[] = selectedKey?.long_press?.mode === "popup" ? selectedKey.long_press.items : [];
   const activePopupItem = activePopupRow === null ? undefined : selectedPopupItems[activePopupRow];
-  const popupTabs = activePopupItem ? tabsForAction(activePopupItem) : [];
+  const popupTabs = tabsForKinds(POPUP_KINDS);
+  const presetTokens = Object.keys(project.customPresetKeys ?? {}).sort();
 
   /** Popup edits switch the key into popup mode, replacing any long-press action. */
   const editPopup = (fn: (items: ActionRef[]) => ActionRef[]) => {
@@ -248,14 +238,14 @@ export function LayoutsPanel({
 
   const addPopupItem = () => {
     const index = selectedPopupItems.length;
-    editPopup((items) => [...items, { kind: "char", value: "" }]);
+    editPopup((items) => [...items, literalAction("")]);
     setActivePopupRow(index);
   };
 
   const addPopupText = (value: string) => {
     if (!value) return;
     const index = selectedPopupItems.length;
-    editPopup((items) => [...items, { kind: "text", value }]);
+    editPopup((items) => [...items, literalAction(value)]);
     setActivePopupRow(index);
   };
 
@@ -290,7 +280,7 @@ export function LayoutsPanel({
     editLayout(layout.id, (draft) => {
       const row = draft.rows[rowIndex] ?? draft.rows[draft.rows.length - 1];
       if (!row) return;
-      row.keys.push({ style: "default", width: 10, click: { kind: "char", value: "a" }, label: "A" });
+      row.keys.push({ style: "default", width: 10, click: literalAction("a"), label: "A" });
     });
     setMessage("已新增键（点击后设置字符/宽度）");
   };
@@ -312,7 +302,7 @@ export function LayoutsPanel({
 
   const addRow = () => {
     editLayout(layout.id, (draft) => {
-      draft.rows.push({ height: 52, keys: [{ style: "default", width: 10, click: { kind: "char", value: "a" }, label: "A" }] });
+      draft.rows.push({ height: 52, keys: [{ style: "default", width: 10, click: literalAction("a"), label: "A" }] });
     });
     setMessage("已新增行");
   };
@@ -879,7 +869,7 @@ export function LayoutsPanel({
                           </div>
                           <p className="text-3xs text-muted-foreground">
                             {longMode === "popup"
-                              ? "每行复用单动作编辑器；新增只开放 Character / Text / Macro preset，导入的其它动作类型保留。"
+                              ? "每行复用单动作编辑器；popup 候选和 click 使用同一套动作类型。"
                               : "选择一个动作；与 popup 候选互斥，写入动作会替换候选列表。"}
                           </p>
                         </div>
@@ -898,7 +888,7 @@ export function LayoutsPanel({
                                   >
                                     <div className="flex items-center gap-1">
                                       <span className="text-2xs font-medium">#{index + 1}</span>
-                                      <Badge variant="muted">{item.kind}</Badge>
+                                      <Badge variant="muted">{actionLabel(item, libs)}</Badge>
                                       <span className="ml-auto" />
                                       <Button size="sm" variant="ghost" className="h-control-xs px-1" disabled={index === 0} onClick={(event) => { event.stopPropagation(); movePopupItem(index, -1); }}><ArrowUp /></Button>
                                       <Button size="sm" variant="ghost" className="h-control-xs px-1" disabled={index === items.length - 1} onClick={(event) => { event.stopPropagation(); movePopupItem(index, 1); }}><ArrowDown /></Button>
@@ -908,7 +898,8 @@ export function LayoutsPanel({
                                       action={item}
                                       libs={libs}
                                       pageTargets={group}
-                                      allowedKinds={["char", "text", "macro"]}
+                                      presetTokens={presetTokens}
+                                      allowedKinds={POPUP_KINDS}
                                       allowNone={false}
                                       onChange={(action) => {
                                         if (!action) removePopupItem(index);
@@ -935,7 +926,7 @@ export function LayoutsPanel({
                               const values = newPopup.split(/[\n,，、\s]+/).filter(Boolean);
                               if (!values.length) return;
                               const index = selectedPopupItems.length;
-                              editPopup((current) => [...current, ...values.map((value) => ({ kind: "text" as const, value }))]);
+                              editPopup((current) => [...current, ...values.map((value) => literalAction(value))]);
                               setActivePopupRow(index);
                               setNewPopup("");
                             }}>Bulk add pasted text</Button>
@@ -946,7 +937,8 @@ export function LayoutsPanel({
                               <Selector
                                 libs={libs}
                                 pageTargets={group}
-                                targetBehavior={`popup #${activePopupRow + 1} · ${activePopupItem.kind}`}
+                                presetTokens={presetTokens}
+                                targetBehavior={`popup #${activePopupRow + 1} · ${actionLabel(activePopupItem, libs)}`}
                                 visibleTabs={popupTabs}
                                 onAssign={(action) => setPopupItem(activePopupRow, action)}
                               />
@@ -960,11 +952,12 @@ export function LayoutsPanel({
                       ) : (
                         <div className="grid grid-cols-1 gap-2 lg:grid-cols-[minmax(0,3fr)_minmax(0,7fr)]">
                           <div className="rounded border border-primary/40 bg-primary/5 p-2">
-                            <ActionField action={targetOf(selectedKey, targetBehavior)} libs={libs} pageTargets={group} onChange={(action) => setBehavior(targetBehavior, action)} />
+                            <ActionField action={targetOf(selectedKey, targetBehavior)} libs={libs} pageTargets={group} presetTokens={presetTokens} onChange={(action) => setBehavior(targetBehavior, action)} />
                           </div>
                           <Selector
                             libs={libs}
                             pageTargets={group}
+                            presetTokens={presetTokens}
                             targetBehavior={targetBehavior}
                             onAssign={(action) => {
                               if (!selected) return setMessage("先在预览或行编辑器中点击一个键");

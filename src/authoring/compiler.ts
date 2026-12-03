@@ -1,6 +1,7 @@
 import YAML from "yaml";
-import type { ActionRef, ChromeConfig, KeySlot, KeyStyle, LayoutPreset, LayoutRow, LiquidConfig, MacroPreset, PreeditConfig, ProjectBundle, ThemeCardPreset, ToolbarButton, WindowConfig } from "./types";
-import { defaultChrome, defaultKeyStyles, defaultThemeSelection, integerRowWidths, isPlaceholder, normalizeBundle, normalizeChrome, rowPercentages } from "./utils";
+import { buildTokenRegistry, commandDefinitionForToken, compileAction, macroId, pageToken, sanitizeTokenFragment } from "./actionModel";
+import type { ChromeConfig, KeySlot, KeyStyle, LayoutPreset, LayoutRow, LiquidConfig, MacroPreset, PreeditConfig, ProjectBundle, ThemeCardPreset, ToolbarButton, WindowConfig } from "./types";
+import { defaultChrome, defaultKeyStyles, defaultThemeSelection, integerRowWidths, isPlaceholder, keyActions, normalizeBundle, normalizeChrome, rowPercentages } from "./utils";
 import { mergeMetrics, resolveLayoutForDevice } from "./resolve";
 import { BUILTIN_PRESETS } from "./presets";
 
@@ -251,29 +252,8 @@ export function macroToken(macro: MacroPreset): string {
   }).join("");
 }
 
-export function macroId(id: string) {
-  return id.startsWith("macro_") ? id : `macro_${id.replace(/[^A-Za-z0-9_]/g, "_")}`;
-}
-
-function pageAction(id: string) {
-  return `Keyboard_${id.replace(/[^A-Za-z0-9_]/g, "_")}`;
-}
-
 function sanitizeId(value: string) {
-  return value.replace(/[^A-Za-z0-9_]/g, "_");
-}
-
-function actionToken(action: ActionRef | undefined, macroKeyOf: (id: string) => string): string | undefined {
-  if (!action) return undefined;
-  if (action.kind === "char") return action.value;
-  if (action.kind === "text") return action.value;
-  if (action.kind === "key") return action.value;
-  if (action.kind === "macro") return macroKeyOf(action.id);
-  if (action.kind === "page") return pageAction(action.id);
-  if (action.kind === "toggle") return `toggle_${action.value}`;
-  if (action.kind === "command") return `command_${action.value}`;
-  if (action.kind === "preset") return action.value;
-  return undefined;
+  return sanitizeTokenFragment(value);
 }
 
 /**
@@ -304,7 +284,7 @@ function compileKey(
   first: boolean,
   card: ThemeCardPreset,
   keyStyles: Record<string, KeyStyle>,
-  macroKeyOf: (id: string) => string,
+  ctx: { macroTokenOf: (id: string) => string; pageTokenOf: (id: string) => string },
 ) {
   if (isPlaceholder(slot)) {
     const gap = { ...(slot.passthrough ?? {}) };
@@ -318,21 +298,20 @@ function compileKey(
   delete key.long_click;
   delete key.popup;
   if (slot.click) {
-    const token = actionToken(slot.click, macroKeyOf);
-    if (token !== undefined && token !== "") key.click = token;
-    else if (slot.click.kind === "text") key.click = slot.click.value;
+    const token = compileAction(slot.click, ctx);
+    if (token) key.click = token;
   }
   for (const behavior of ["double_click", "swipe_up", "swipe_down", "swipe_left", "swipe_right"] as const) {
-    const token = actionToken(slot[behavior], macroKeyOf);
+    const token = compileAction(slot[behavior], ctx);
     if (token) key[behavior] = token;
   }
   if (slot.long_press?.mode === "popup") {
     const items = slot.long_press.items
-      .map((item) => actionToken(item, macroKeyOf))
+      .map((item) => compileAction(item, ctx))
       .filter((value): value is string => Boolean(value));
     if (items.length > 0) key.popup = items;
   } else if (slot.long_press?.mode === "action") {
-    const token = actionToken(slot.long_press.action, macroKeyOf);
+    const token = compileAction(slot.long_press.action, ctx);
     if (token) key.long_click = token;
   }
   if (slot.label !== undefined) key.label = slot.label;
@@ -377,14 +356,14 @@ function compileLayout(
   layout: LayoutPreset,
   card: ThemeCardPreset,
   keyStyles: Record<string, KeyStyle>,
-  macroKeyOf: (id: string) => string,
+  ctx: { macroTokenOf: (id: string) => string; pageTokenOf: (id: string) => string },
   widthPrecision: "exact" | "integer",
 ) {
   const keys: Record<string, unknown>[] = [];
   for (const row of layout.rows) {
     const widths = rowExportWidths(row, widthPrecision);
     row.keys.forEach((slot, index) => {
-      keys.push(compileKey(slot, widths[index] ?? 100, row.height, index === 0, card, keyStyles, macroKeyOf));
+      keys.push(compileKey(slot, widths[index] ?? 100, row.height, index === 0, card, keyStyles, ctx));
     });
   }
   const firstHeight = layout.rows[0]?.height;
@@ -409,7 +388,7 @@ export function stringifyTrime(value: unknown): string {
 }
 
 /**
- * Compiles a v6 bundle into one trime.yaml for a device profile. The bundle
+ * Compiles a v7 bundle into one trime.yaml for a device profile. The bundle
  * is the only source of presets: there is no fallback to built-in libraries
  * here. All layouts in the bundle are compiled so device overrides and schema
  * aliases can reference them.
@@ -432,8 +411,10 @@ export function compileBundle(input: ProjectBundle, deviceId?: string): string {
 
   const passthrough = isDict(bundle.passthrough) ? bundle.passthrough : {};
   const rawMacros = isDict(passthrough.macros) ? passthrough.macros : {};
-  const macroKeys = new Map(allMacros.map((item) => [item.id, item.token ?? macroId(item.id)]));
-  const macroKeyOf = (id: string) => macroKeys.get(id) ?? macroId(id);
+  const registry = buildTokenRegistry(bundle);
+  const macroKeyOf = (id: string) => registry.macroTokens.get(id) ?? macroId(id);
+  const pageKeyOf = (id: string) => registry.pageTokens.get(id) ?? pageToken(id);
+  const compileCtx = { macroTokenOf: macroKeyOf, pageTokenOf: pageKeyOf };
   const presetKeys: Record<string, unknown> = {};
   for (const item of allMacros) {
     const token = macroToken(item);
@@ -443,15 +424,34 @@ export function compileBundle(input: ProjectBundle, deviceId?: string): string {
     }
   }
   for (const item of layouts) {
-    presetKeys[pageAction(item.id)] = { label: item.name, send: "Eisu_toggle", select: item.id };
+    presetKeys[pageKeyOf(item.id)] = { label: item.name, send: "Eisu_toggle", select: item.id };
   }
   if (layout) {
     presetKeys.Keyboard_main = { label: "ABC", send: "Eisu_toggle", select: layout.id };
     presetKeys.Keyboard_default = { label: "返回", send: "Eisu_toggle", select: `.default` };
   }
+  // A command action only stores a token. Emit the preset_keys definition here
+  // so option never gets dropped and the token is always defined.
+  const commandOptions = new Map<string, string | undefined>();
+  for (const item of layouts) {
+    for (const row of item.rows) {
+      for (const slot of row.keys) {
+        for (const action of keyActions(slot)) {
+          if (action.kind !== "token" || !action.value) continue;
+          const isCommand = action.source === "command" || (!action.source && action.value.startsWith("command_"));
+          if (isCommand) commandOptions.set(action.value, action.option);
+        }
+      }
+    }
+  }
+  for (const [token, option] of commandOptions) {
+    if (presetKeys[token]) continue;
+    const definition = commandDefinitionForToken(token, option);
+    if (definition) presetKeys[token] = definition;
+  }
 
   const presetKeyboards: Record<string, unknown> = {};
-  for (const item of layouts) presetKeyboards[item.id] = compileLayout(item, previewCard, bundle.keyStyles, macroKeyOf, widthPrecision);
+  for (const item of layouts) presetKeyboards[item.id] = compileLayout(item, previewCard, bundle.keyStyles, compileCtx, widthPrecision);
   if (layout && layout.id !== "default") presetKeyboards.default = { import_preset: layout.id };
 
   // Schema bindings emit alias keyboards that import an existing keyset.
@@ -560,7 +560,7 @@ function embeddedPreset<T extends { id: string }>(items: T[], id: string): T {
 function baseBundle(): ProjectBundle {
   return {
     format: "trime-theme-bundle",
-    schemaVersion: 6,
+    schemaVersion: 7,
     id: "default",
     meta: { name: "My Trime Theme", author: "trime-theme-editor", description: "", configVersion: "3.0" },
     devices: [{ id: "phone", kind: "phone", orientation: "portrait" }],
