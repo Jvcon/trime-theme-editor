@@ -5,6 +5,7 @@ import { ImportDialog } from "../src/authoring/ImportDialog";
 import { blankBundle, templateBundle } from "../src/authoring/compiler";
 import { ActionField } from "../src/authoring/components/ActionField";
 import { AdvancedDrawer } from "../src/authoring/components/AdvancedDrawer";
+import { KeyboardPreview } from "../src/authoring/components/KeyboardPreview";
 import { PreviewRail } from "../src/authoring/components/PreviewRail";
 import { ProjectDrawer } from "../src/authoring/components/ProjectDrawer";
 import { DevicesPanel } from "../src/authoring/panels/DevicesPanel";
@@ -103,6 +104,35 @@ describe("AuthoringApp", () => {
     expect(pageHtml).toContain(">键</button>");
     expect(pageHtml).not.toContain(">行为</button>");
     expect(pageHtml).not.toContain(">样式</button>");
+  });
+
+  it("renders gesture popup candidates as a matrix", () => {
+    const project = templateBundle();
+    const layout = project.layouts[0];
+    let position: { row: number; key: number } | undefined;
+    layout.rows.forEach((row, rowIndex) => {
+      row.keys.forEach((key, keyIndex) => {
+        if (!position && key.long_press?.mode === "popup") position = { row: rowIndex, key: keyIndex };
+      });
+    });
+    if (!position) throw new Error("default layout has no popup key");
+    const html = renderToStaticMarkup(
+      <KeyboardPreview
+        project={project}
+        libs={libraries(project)}
+        layout={layout}
+        metrics={project.metrics ?? {}}
+        orientation="portrait"
+        interactive
+        popup={position}
+        onSelect={noop}
+        onPopup={noop}
+        onClosePopup={noop}
+      />,
+    );
+    expect(html).toContain("Popup candidates");
+    expect(html).toContain("grid-template-columns");
+    expect(html).toContain('data-popup-index="0"');
   });
 
   it("offers theme card colours for key colour overrides", () => {

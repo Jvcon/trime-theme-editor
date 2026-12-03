@@ -57,8 +57,11 @@
 - `整数化` / `Reflow` / `均分` / `取整`
 - 键宽按行自动归一化；导出可选精确小数（默认）或整数（合计 100）
 - `布局` / `键` 两个 Tab；键页包含属性、样式、行为（长按支持动作或 popup）
+- 配置 Click 动作时自动把动作（UPCASE）写入 `label`；配置 Swipe ↓ 动作时自动写入 `label_symbol`，手动修改后可用「重新填入」同步
 - Text、Keycode、Preset key、Macro、Page、Toggle/Command 选择器
 - Popup 增删、排序、批量粘贴、anchored 预览
+- Popup 预览按 Trime 运行时规则呈现在触发键上方：每行最多 5 个、默认焦点居中，长按后可拖动选择、松手提交
+- Popup 使用 Trime 的 `popup_back_color` / `popup_text_color` 与默认键按下色，不是触发键的 style；候选之间没有独立边框或间距，仅高亮项换色
 - 右侧常驻预览跟随设备与朝向；布局步骤中它同时是键盘编辑画布，编辑变体时自动切到横屏
 
 ### 主题 / 色卡

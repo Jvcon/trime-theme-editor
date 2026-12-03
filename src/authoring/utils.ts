@@ -920,6 +920,42 @@ export function keyStyleColors(card: ThemeCardPreset, keyStyles: Record<string, 
   };
 }
 
+function firstTokenColor(card: ThemeCardPreset, tokens: Array<string | undefined>, fallback: string): string {
+  for (const token of tokens) {
+    if (!token) continue;
+    const value = tokenValue(card, token);
+    if (value && value !== "transparent") return value;
+  }
+  return fallback;
+}
+
+/**
+ * Trime's popup uses scheme-level colours, not the triggering key's style:
+ * `popup_back_color` / `popup_text_color`, falling back to the default key
+ * style's pressed colours for the highlighted cell. This mirrors the scheme
+ * emitted by the compiler so the preview follows theme edits.
+ */
+export function popupStyleColors(card: ThemeCardPreset, keyStyles: Record<string, KeyStyle>) {
+  const style = keyStyles.default ?? Object.values(keyStyles)[0];
+  const pressed = style?.pressed ?? {};
+  const background = firstTokenColor(card, ["surface", "keyboard_background", "bg"], "#2d2f31");
+  const text = firstTokenColor(card, ["text", "textMuted"], "#e8eaed");
+  return {
+    background,
+    text,
+    hilitedBackground: firstTokenColor(
+      card,
+      [pressed.background, "pressed.surface", style?.background, "bg", "surface"],
+      background,
+    ),
+    hilitedText: firstTokenColor(
+      card,
+      [pressed.text, "pressed.text", style?.text, "text"],
+      text,
+    ),
+  };
+}
+
 /** Project default entry, or undefined when devices bind their own layouts. */
 export function defaultLayout(bundle: ProjectBundle): LayoutPreset | undefined {
   if (!bundle.defaultLayoutId) return undefined;
